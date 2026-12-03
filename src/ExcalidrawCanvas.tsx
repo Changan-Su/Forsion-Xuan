@@ -17,6 +17,7 @@ import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
 import { Eye, Grid3x3, Keyboard, Magnet } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
+import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
