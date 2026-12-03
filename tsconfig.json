@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@excalidraw/excalidraw": [
+        "./node_modules/@excalidraw/excalidraw/types/excalidraw/index.d.ts"
+      ],
+      "@excalidraw/excalidraw/element/*": [
+        "./node_modules/@excalidraw/excalidraw/types/element/src/*"
+      ],
+      "@excalidraw/excalidraw/common/*": [
+        "./node_modules/@excalidraw/excalidraw/types/common/src/*"
+      ],
+      "@excalidraw/excalidraw/math/*": [
+        "./node_modules/@excalidraw/excalidraw/types/math/src/*"
+      ],
+      "@excalidraw/excalidraw/*": [
+        "./node_modules/@excalidraw/excalidraw/types/excalidraw/*"
+      ]
+    }
+  },
+  "include": [
+    "src"
+  ]
+}

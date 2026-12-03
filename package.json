@@ -1,0 +1,55 @@
+{
+  "name": "@forsion/xuan",
+  "version": "0.1.0",
+  "description": "Whiteboard editor and shared drawing engine for pen input and PDF annotations.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Changan-Su/Forsion-Xuan.git"
+  },
+  "files": [
+    "manifest.json",
+    "main.js",
+    "assets",
+    "lib",
+    "src/ink/LICENSE.txt",
+    "THIRD_PARTY_NOTICES*",
+    "NOTICE",
+    "licenses",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    "./manifest.json": "./manifest.json",
+    "./main.js": "./main.js",
+    "./geometry": {
+      "types": "./lib/geometry.d.ts",
+      "default": "./lib/geometry.js"
+    },
+    "./reconcile": {
+      "types": "./lib/reconcile.d.ts",
+      "default": "./lib/reconcile.js"
+    },
+    "./canvas": "./lib/canvasTypes.d.ts",
+    "./surface": "./lib/surfaceTypes.d.ts"
+  },
+  "scripts": {
+    "build": "node build/build.cjs",
+    "test": "node --test test/*.test.cjs",
+    "prepack": "npm run typecheck && npm run build && npm test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@excalidraw/excalidraw": "npm:@zsviczian/excalidraw@0.18.122",
+    "esbuild": "0.25.12",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "lucide-react": "1.21.0",
+    "zod": "4.4.3",
+    "typescript": "5.9.3",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

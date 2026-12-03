@@ -1,0 +1,62 @@
+Third-party notices for the Excalidraw 0.18.122 engine and unmodified offline fonts.
+Upstream source: https://github.com/zsviczian/excalidraw/tree/3cad0aeb175c0c01bb619ed44796d41f4d687c2b
+See licenses/ for Excalidraw, Lucide, Zod, and the ink renderer.
+
+Assistant
+Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant). Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro), with Reserved Font Name 'Source'. Source is a trademark of Adobe Systems Incorporated in the United States and/or other countries.
+http://scripts.sil.org/OFL
+
+Cascadia
+© 2020 Microsoft Corporation. All Rights Reserved.
+https://scripts.sil.org/OFL
+
+ComicShanns
+MIT License
+
+Copyright (c) 2018 Shannon Miwa
+Copyright (c) 2023 Jesus Gonzalez
+Copyright (c) 2023 Rodrigo Batista de Moraes
+Copyright (c) 2024 Fini Jastrow
+Copyright (c) 2024 Kyle Beechly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Excalifont
+Copyright (c) 2024 by Excalidraw. All rights reserved.
+
+
+Liberation
+Digitized data `2007 Ascender Corporation. All rights reserved.
+http://www.ascendercorp.com/liberation.html
+
+Lilita
+Copyright (c) 2011 Juan Montoreano (juan@remolacha.biz), with Reserved Font Names "Lilita One"
+http://scripts.sil.org/OFL
+
+Nunito
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+https://scripts.sil.org/OFL
+
+Virgil
+Copyright (c) 2011 by Your Own Font Foundry. All rights reserved.
+http://scripts.sil.org/OFL
+
+Xiaolai
+Copyright © 2020 LXGW

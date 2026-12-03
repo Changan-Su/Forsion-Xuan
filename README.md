@@ -1,0 +1,11 @@
+# Forsion-Xuan
+
+Forsion-Xuan is the whiteboard core plugin shipped with Forsion. It owns the Excalidraw renderer, offline fonts, pen presets, tool settings schema, and the transparent annotation surface used by Better PDF. The host owns file recognition, storage, and synchronization.
+
+The npm package is `@forsion/xuan`. Both a drawing and a PDF annotation request the same lazily loaded renderer in each window. Desktop and Android can stage compatible package updates for the next launch. Web ships the version pinned by its build.
+
+## Development and release
+
+Use Node 22 or later and run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test`. The build pins the upstream fork, checks every engine patch, and generates the renderer and offline assets. The npm archive carries prebuilt assets. Keep the package and manifest versions in sync. Use `npm pack` to produce the tested release archive and `npm publish <archive> --access public` to publish it.
+
+The renderer contract is version 1. A change requiring a newer Forsion host also needs a corresponding `minAppVersion` in the manifest.

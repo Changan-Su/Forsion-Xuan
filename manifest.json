@@ -1,0 +1,11 @@
+{
+  "id": "forsion-xuan",
+  "name": "Forsion-Xuan",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "minAppVersion": "2.14.4",
+  "main": "main.js",
+  "author": "Forsion",
+  "description": "白板编辑器、手写笔和 PDF 批注共用的绘图引擎。",
+  "descriptionEn": "Whiteboard editor and shared drawing engine for pen input and PDF annotations."
+}
