@@ -28,6 +28,12 @@ async function build() {
   const lib = ['geometry', 'reconcile', 'canvasTypes', 'surfaceTypes']
   await esbuild.build({ entryPoints: lib.map(s => 'src/' + s + '.ts'), outdir: 'lib', format: 'cjs', target: 'es2022' })
   execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--declaration', '--emitDeclarationOnly', '--skipLibCheck', '--target', 'es2022', '--outDir', 'lib', ...lib.map(n => 'src/' + n + '.ts')], { stdio: 'inherit' })
-  fs.writeFileSync('assets/version.json', JSON.stringify({ version: manifest.version }) + '\n')
+  const files = Object.fromEntries(fs.readdirSync('assets', { recursive: true, withFileTypes: true })
+    .filter(f => f.isFile() && f.name !== '.version' && f.name !== 'version.json')
+    .map(f => {
+      const file = path.join(f.parentPath, f.name)
+      return [path.relative('assets', file).split(path.sep).join('/'), fs.statSync(file).size]
+    }).sort(([a], [b]) => a.localeCompare(b, 'en')))
+  fs.writeFileSync('assets/version.json', JSON.stringify({ version: manifest.version, files }) + '\n')
 }
 build().catch(error => { console.error(error); process.exitCode = 1 })

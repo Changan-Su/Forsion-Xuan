@@ -6,6 +6,6 @@
   "minAppVersion": "2.14.4",
   "main": "main.js",
   "author": "Forsion",
-  "description": "白板编辑器、手写笔和 PDF 批注共用的绘图引擎。",
-  "descriptionEn": "Whiteboard editor and shared drawing engine for pen input and PDF annotations."
+  "description": "白板文件编辑器。Better PDF 独立调用随包绘图引擎，支持手写批注与导出。",
+  "descriptionEn": "Drawing file editor. Better PDF can use its bundled engine independently for ink and export."
 }
