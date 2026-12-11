@@ -266,12 +266,16 @@ export default function BoardToolbar({
   ui,
   refs,
   trailing,
+  reorder = true,
 }: {
   api: ExcalidrawImperativeAPI | null
   ui: BoardUi
   refs: ToolRefs
   /** 接在三段后面、同一条里的附加件(嵌入外壳的「⋯」,见 EmbedToolbar)。不属于任何段,不参与拖动排序。 */
   trailing?: React.ReactNode
+  /** false = 不能拖动排序(点按照旧)。嵌入外壳的展开态传 false:窄卡片里这条会折行,落点只按 x 算会掉进上一行的段,
+   *  而顺序是全局的(toolbarOrder),排错了整页白板的数字键也跟着变。排序去整页白板里做。 */
+  reorder?: boolean
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const saved = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
@@ -325,7 +329,7 @@ export default function BoardToolbar({
   }
 
   const onDown = (e: React.PointerEvent<HTMLButtonElement>, id: ToolId): void => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || !reorder) return
     start.current = { x: e.clientX, y: e.clientY, id, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
   }

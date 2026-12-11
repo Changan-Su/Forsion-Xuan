@@ -1,8 +1,8 @@
 /** 嵌入精简外壳(`chrome="embed"`,笔记里白板卡片的原地编辑)用的工具岛。
  *
  *  精简态只出六颗:选择 / 形状 / 线 / 画笔 / 文字 / 橡皮,后面一条分隔线 + 「⋯」。
- *  点「⋯」= 原地换成用户完整的三段布局(就是 BoardToolbar 本体,拖动排序照旧),再点收回。
- *  精简态不拖动排序;数字快捷键不归这里管(ExcalidrawCanvas 按完整布局的中段映射,一字没改)。
+ *  点「⋯」= 原地换成用户完整的三段布局(就是 BoardToolbar 本体),再点收回。
+ *  两态都不拖动排序(排序去整页白板里做);数字快捷键不归这里管(ExcalidrawCanvas 按完整布局的中段映射,一字没改)。
  *
  *  ⚠️ 展开与否由画布持有(`open` / `onToggle`):本组件 portal 进引擎的 `.App-toolbar`,
  *     引擎重挂那块 DOM 时这里会卸载重建,状态放组件里就会自己收回去(同 ExcalidrawCanvas 里笔 / 合并按钮的 ref)。
@@ -77,7 +77,8 @@ export default function EmbedToolbar({
       </button>
     </>
   )
-  if (open) return <BoardToolbar api={api} ui={ui} refs={refs} trailing={tail} />
+  // 展开态不拖动排序(reorder={false}):窄卡片里会折行,拖错的顺序会存进全局、连整页白板的数字键一起改
+  if (open) return <BoardToolbar api={api} ui={ui} refs={refs} trailing={tail} reorder={false} />
   return <CompactStrip api={api} ui={ui} refs={refs} tail={tail} />
 }
 
