@@ -1,8 +1,9 @@
 /* ── 宿主外壳(方案 B + D)─────────────────────────────────────────────────────
    data-shell:宿主画了头行与右栏,画布不再出自己的汉堡钮和素材库钮(菜单本身照旧,由头行「⋯」开)。
-   ⚠️ 用 display:none 不用 visibility:fitInsets 与安卓 fit() 都按高度过滤顶上那一排,visibility 会量错。 */
-.amx-boardhost[data-shell] .excalidraw .main-menu-trigger,
-.amx-boardhost[data-shell] .excalidraw .sidebar-trigger__label-element:has(.default-sidebar-trigger) { display: none; }
+   ⚠️ 用 display:none 不用 visibility:fitInsets 与安卓 fit() 都按高度过滤顶上那一排,visibility 会量错。
+   全屏(data-full)时白板盖住了宿主头行,两颗钮照旧出来,菜单 / 素材库在全屏里照引擎原位开(useBoardShell 那时不接管摆位)。 */
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .main-menu-trigger,
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .sidebar-trigger__label-element:has(.default-sidebar-trigger) { display: none; }
 
 /* 浮条接手:有选区 / 改字时藏画布内左侧的引擎属性面板(右栏那份不在这棵子树里)。
    没给 onRequestProps 时,浮条「⋯」切 data-leftprops 让它露出来。画图工具激活、没有选区时照旧出(笔排 / 形状 / 线切换只在那里)。

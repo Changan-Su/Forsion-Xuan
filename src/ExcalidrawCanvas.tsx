@@ -371,7 +371,7 @@ export default function ExcalidrawCanvas({
    *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
   const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
   const [feed] = useState(() => new LibraryFeed())
-  const { propsRoot, propsSlot, libs } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom })
+  const { propsRoot, propsSlot, libs } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, full })
   // 右栏属性面板里也要笔排 / 形状 / 线切换(第二个锚点,各 portal 一份)
   const propsAnchor = useEngineAnchor(propsSlot, '.Island > .selected-shape-actions', 'amx-panel-slot')
   /** 画布底色此刻是不是「跟纸面」(transparent):外壳菜单里那一项打勾。setState 同值不重渲。 */

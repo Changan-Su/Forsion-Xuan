@@ -58,20 +58,22 @@ export type LibrarySlot = { el: HTMLElement; key: string }
 
 let libSeq = 0
 
-export function useBoardShell({ api, enabled, registerShell, dark, hostZoom }: {
+export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, full }: {
   api: ExcalidrawImperativeAPI | null
   /** 总开关 shellUi(registerShell 给了、不是手机 / preview / 只读) */
   enabled: boolean
   registerShell?: (shell: BoardShell) => () => void
   dark: boolean
   hostZoom: string
+  /** 白板全屏中:宿主头行被盖住,引擎自己的汉堡钮露出来(shell.css),菜单照引擎原位开,这里不接管摆位 */
+  full: boolean
 }): { propsRoot: HTMLElement | null; propsSlot: HTMLElement | null; libs: readonly LibrarySlot[] } {
   const [props, setProps] = useState<{ root: HTMLElement; slot: HTMLElement } | null>(null)
   const [libs, setLibs] = useState<readonly LibrarySlot[]>([])
   const register = useRef(registerShell)
   register.current = registerShell
-  const live = useRef({ dark, hostZoom })
-  live.current = { dark, hostZoom }
+  const live = useRef({ dark, hostZoom, full })
+  live.current = { dark, hostZoom, full }
   const press = useRef<{ target: Node | null; wasOpen: boolean; at: number } | null>(null)
 
   useEffect(() => {
@@ -93,7 +95,7 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom }: {
       // 开的那一下引擎的 setState 还没落、Radix 也还没摆位:先等它出现(最多一秒),出现后每帧对位,关了就停
       const tick = (): void => {
         frame = 0
-        if (!anchor?.isConnected) return
+        if (!anchor?.isConnected || live.current.full) return
         const menu = isOpen() ? openMainMenu() : null
         if (menu) {
           seen = true
@@ -135,7 +137,8 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom }: {
         const open = fromPress ? !p.wasOpen : !isOpen()
         anchor = a
         api.updateScene({ appState: { openMenu: open ? 'canvas' : null, openPopup: null, openDialog: null }, captureUpdate: CaptureUpdateAction.NEVER })
-        if (open) follow()
+        // 全屏里(键盘 Tab 到被盖住的「⋯」):菜单锚在露出来的汉堡钮上,照引擎原位
+        if (open && !live.current.full) follow()
       },
       setPropsHost,
       mountLibrary(el) {
@@ -159,6 +162,11 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom }: {
       setLibs([])
     }
   }, [enabled, api])
+
+  // 进 / 出全屏:汉堡钮跟着露 / 藏(shell.css),开着的菜单锚点就不对了(出全屏时引擎开的那张会落到左上角)—— 关掉
+  useEffect(() => {
+    if (enabled && api?.getAppState().openMenu === 'canvas') api.updateScene({ appState: { openMenu: null }, captureUpdate: CaptureUpdateAction.NEVER })
+  }, [enabled, api, full])
 
   // 深浅 / 界面缩放变了:右栏容器跟着变(素材库是画布树里的 portal,跟着画布重渲)
   useEffect(() => {
