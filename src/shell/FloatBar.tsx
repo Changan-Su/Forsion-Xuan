@@ -98,14 +98,14 @@ const WidthIcon = (): React.JSX.Element => (
 type Pos = { cx: number; top: number; bottom: number }
 type Pop = 'stroke' | 'fill' | 'width' | 'style' | 'font' | 'size' | 'color'
 
-export default function FloatBar({ api, root, host, propsRoot, dark, onMore }: {
+export default function FloatBar({ api, root, host, parts, dark, onMore }: {
   api: ExcalidrawImperativeAPI
   /** 画布的 `.excalidraw` 根(场景坐标按它换算到视口) */
   root: HTMLElement
   /** `.amx-boardhost`:data-selbar / data-leftprops 打在它上面 */
   host: HTMLElement
-  /** 本白板在宿主右栏里的属性容器(没开 = null):焦点在那里也算在本白板里(Esc 见 close) */
-  propsRoot: HTMLElement | null
+  /** 本白板画在宿主那边的部件(右栏属性容器、素材库挂载点):焦点在里面、或在包着它们的面板上,也算在本白板里(Esc 见 close) */
+  parts: readonly HTMLElement[]
   dark: boolean
   /** 浮条「⋯」 */
   onMore: () => void
@@ -217,11 +217,14 @@ export default function FloatBar({ api, root, host, propsRoot, dark, onMore }: {
   // Esc:浮条在时宿主 SelectionBar 在 window 上把 Esc 全拦下交给这里(画布 / 编辑框自己处理过的不会到这)。
   // 所以这里必须让 Esc 有个结果:改字时交稿(同编辑框里按 Esc),否则取消选中(同画布上按 Esc)。
   // 浮条随之收起,下一次 Esc 回到正常链路(比如关右栏属性);光收弹层不清选区会让 Esc 永远到不了右栏。
-  // 但只认焦点在本白板里的 Esc(画布 / 宿主框、浮条与弹层、右栏属性,或没有焦点):焦点在别的窗格(另一块白板、
+  // 但只认焦点在本白板里的 Esc(画布 / 宿主框、浮条与弹层、右栏属性与素材库,或没有焦点):焦点在别的窗格(另一块白板、
   // 别的视图)时那一下不是冲这块白板来的,什么都不做(Codex 评审 P2)。SelectionBar 照样吞了它,那是共用组件的既有行为。
+  // 包着右栏部件的面板也算:宿主开右栏属性时把焦点放在面板自己身上(那时面板里还没有按钮),那一下 Esc 得照旧取消选中,
+  // 否则右栏永远关不掉(20:58 那条)。
   const close = (): void => {
     const a = document.activeElement
-    const mine = !a || a === document.body || host.contains(a) || !!barEl.current?.contains(a) || !!popEl.current?.contains(a) || !!propsRoot?.contains(a)
+    const mine = !a || a === document.body || host.contains(a) || !!barEl.current?.contains(a) || !!popEl.current?.contains(a) ||
+      parts.some((p) => p.contains(a) || a.contains(p))
     if (!mine) return
     if (model.mode === 'text') root.querySelector<HTMLTextAreaElement>('textarea.excalidraw-wysiwyg')?.blur()
     else run('deselect')
