@@ -13,7 +13,7 @@
  *  不另起 React 根:独立根里没有宿主的界面语言上下文,英文窗口里会显示中文(Codex 评审 P3)。 */
 import { useEffect, useRef, useState } from 'react'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
-import type { BoardShell } from '../canvasTypes'
+import type { BoardMenuItem, BoardShell } from '../canvasTypes'
 import { CaptureUpdateAction } from '../forkRuntime'
 import { setPropsSlot, shellEngine } from './engine'
 
@@ -74,15 +74,17 @@ export type LibrarySlot = { el: HTMLElement; key: string }
 
 let libSeq = 0
 
-export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, full }: {
+export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, full, menuItems }: {
   api: ExcalidrawImperativeAPI | null
-  /** 总开关 shellUi(registerShell 给了、不是手机 / preview / 只读) */
+  /** 宿主外壳开着(registerShell 给了、不是 preview / 只读 / 嵌入卡;手机档只认 shellMode 'page') */
   enabled: boolean
   registerShell?: (shell: BoardShell) => () => void
   dark: boolean
   hostZoom: string
   /** 白板全屏中:宿主头行被盖住,引擎自己的汉堡钮露出来(shell.css),菜单照引擎原位开,这里不接管摆位 */
   full: boolean
+  /** shellMode 'page':页面「⋯」的行(句柄上的 menuItems,宿主每次开菜单现取)。'head' 不给。换了外壳形态句柄重登记一次。 */
+  menuItems?: () => BoardMenuItem[]
 }): { propsRoot: HTMLElement | null; propsSlot: HTMLElement | null; libs: readonly LibrarySlot[] } {
   const [props, setProps] = useState<{ root: HTMLElement; slot: HTMLElement } | null>(null)
   const [, rerender] = useState(0)
@@ -91,6 +93,9 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
   register.current = registerShell
   const live = useRef({ dark, hostZoom, full })
   live.current = { dark, hostZoom, full }
+  const items = useRef(menuItems)
+  items.current = menuItems
+  const page = !!menuItems
   const press = useRef<{ target: Node | null; wasOpen: boolean; at: number } | null>(null)
 
   useEffect(() => {
@@ -169,6 +174,7 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
           setLibs((cur) => cur.filter((s) => s !== slot))
         }
       },
+      ...(page ? { menuItems: () => items.current?.() ?? [] } : {}),
     }
     const off = register.current(shell)
     return () => {
@@ -178,7 +184,7 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
       setPropsHost(null)
       setLibs([])
     }
-  }, [enabled, api])
+  }, [enabled, api, page])
 
   // 进 / 出全屏:汉堡钮跟着露 / 藏(shell.css),开着的菜单锚点就不对了(出全屏时引擎开的那张会落到左上角)—— 关掉
   useEffect(() => {
