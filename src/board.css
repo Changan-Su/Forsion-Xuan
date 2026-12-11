@@ -155,20 +155,20 @@
 /* ── 属性面板里的加料(PanelExtras:笔预设 / 形状 / 线)────────────────────────
    常规档直接吃引擎的 fieldset+legend+buttonList 排版,这里只补两件事:
    ① 笔那 7 颗在窄栏里要能折行;② 紧凑档的面板是贴左边缘的窄竖条,得自己给一套两列几何。 */
-.amx-boardhost .excalidraw .amx-panelsec { border: 0; margin: 0 0 8px; padding: 0; }
-.amx-boardhost .excalidraw .amx-panelsec > legend { font-size: 0.75rem; margin-bottom: 0.25rem; color: var(--text-primary-color); }
-.amx-boardhost .excalidraw .amx-penrow,
-.amx-boardhost .excalidraw .amx-panelrow { display: flex; flex-wrap: wrap; gap: 2px; }
-.amx-boardhost .excalidraw .amx-penrow > label,
-.amx-boardhost .excalidraw .amx-panelrow > label {
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelsec { border: 0; margin: 0 0 8px; padding: 0; }
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelsec > legend { font-size: 0.75rem; margin-bottom: 0.25rem; color: var(--text-primary-color); }
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-penrow,
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelrow { display: flex; flex-wrap: wrap; gap: 2px; }
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-penrow > label,
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelrow > label {
   display: flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; border-radius: var(--border-radius-md, var(--radius-md)); cursor: pointer;
   color: var(--color-on-surface, inherit);
 }
-.amx-boardhost .excalidraw .amx-penrow > label:hover,
-.amx-boardhost .excalidraw .amx-panelrow > label:hover { background: var(--button-hover-bg, rgba(127, 127, 127, 0.12)); }
-.amx-boardhost .excalidraw .amx-penrow > label[data-on],
-.amx-boardhost .excalidraw .amx-panelrow > label[data-on] { background: var(--color-primary-light); color: var(--color-primary); }
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-penrow > label:hover,
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelrow > label:hover { background: var(--button-hover-bg, rgba(127, 127, 127, 0.12)); }
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-penrow > label[data-on],
+:is(.amx-boardhost .excalidraw, .excalidraw.amx-props-host) .amx-panelrow > label[data-on] { background: var(--color-primary-light); color: var(--color-primary); }
 /* 紧凑档:面板只有一条 ~48px 的窄栏,7 支笔横着放不下 → 两列。legend 在这么窄的地方是噪音,收掉。 */
 .amx-boardhost .excalidraw .compact-shape-actions .amx-panelsec > legend { display: none; }
 .amx-boardhost .excalidraw .compact-shape-actions .amx-penrow,

@@ -16,16 +16,23 @@ import { newBoardUi, sameBoardUi, type BoardUi } from './boardUi'
 import ViewIsland, { type ViewToggle } from './ViewIsland'
 import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
-import { Eye, Grid3x3, Keyboard, Magnet } from 'lucide-react'
+import { ClipboardCopy, Eye, Grid3x3, Keyboard, Layers, Magnet } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
+import { PAPER_BACKGROUND } from './paper'
+import { shellEngine } from './shell/engine'
+import { useBoardShell } from './shell/useBoardShell'
+import { LibraryFeed } from './shell/LibraryPanel'
+import FloatBar from './shell/FloatBar'
+import PlusHandles from './shell/PlusHandles'
+import './shell/shell.css'
 import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { UI_ZOOM_EVENT, useNativeChromeExtras } from '@xuan/host'
+import { OverlayAt, SelectionBar, UI_ZOOM_EVENT, useNativeChromeExtras } from '@xuan/host'
 import type { ObsidianResetCustomPenState } from '@excalidraw/excalidraw/obsidianTypes'
 import type { AppState, ExcalidrawInitialDataState, ExcalidrawImperativeAPI, BinaryFileData } from '@excalidraw/excalidraw/types'
 import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
@@ -60,6 +67,9 @@ registerMessages({
   'excalicanvas.allBoards': { zh: '所有白板', en: 'All boards' },
   'excalicanvas.toolbar': { zh: '工具栏', en: 'Toolbar' },
   'excalicanvas.resetOrder': { zh: '恢复默认顺序', en: 'Reset to default order' },
+  'excalicanvas.copyPng': { zh: '复制为 PNG', en: 'Copy as PNG' },
+  'excalicanvas.paperBg': { zh: '画布跟纸面', en: 'Canvas matches paper' },
+  'excalicanvas.propsEmpty': { zh: '选中对象或选一个画图工具后在这里改属性', en: 'Select something or pick a drawing tool to edit its properties here' },
   // 引擎那句(hints.canvasPanning)教的是鼠标中键 / 空格拖动;触屏上换这句(见 data-touch-hint)
   'excalicanvas.panHintTouch': { zh: '双指拖动或捏合，移动和缩放画布', en: 'Drag or pinch with two fingers to move and zoom' },
 })
@@ -223,6 +233,8 @@ export default function ExcalidrawCanvas({
   viewMode = false,
   preview = false,
   chrome = 'full',
+  registerShell,
+  onRequestProps,
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
@@ -355,6 +367,17 @@ export default function ExcalidrawCanvas({
     if (fullRef.current && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
+  /** 宿主外壳(方案 B + D)总开关:浮条、四边「+」、菜单 / 素材库交给宿主都看它。手机档 / Desk 磁贴 / 只读分享页不接。
+   *  嵌入卡(chrome === 'embed')不传 registerShell;嵌入卡会话合进来以后在这一行与上 `&& !embed`。 */
+  const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
+  const [feed] = useState(() => new LibraryFeed())
+  const { propsRoot, propsSlot } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, feed })
+  // 右栏属性面板里也要笔排 / 形状 / 线切换(第二个锚点,各 portal 一份)
+  const propsAnchor = useEngineAnchor(propsSlot, '.Island > .selected-shape-actions', 'amx-panel-slot')
+  /** 画布底色此刻是不是「跟纸面」(transparent):外壳菜单里那一项打勾。setState 同值不重渲。 */
+  const [paperBg, setPaperBg] = useState(false)
+  // 浮条要宿主的两件部件 + 引擎外壳补丁;缺一样就不出,选中后左侧引擎面板照旧出
+  const floatBar = shellUi && !!OverlayAt && !!SelectionBar && !!shellEngine(api)
 
   // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
   useEffect(() => setBoardSignalTheme(theme), [theme])
@@ -761,6 +784,7 @@ export default function ExcalidrawCanvas({
     <div
       className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
       data-chrome={embed ? 'embed' : undefined}
+      data-shell={shellUi || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
@@ -786,6 +810,8 @@ export default function ExcalidrawCanvas({
         //    onScrollChange,否则一整趟平移里画布重画几十次而我们的层纹丝不动,内容就从纸和网格
         //    底下滑走(实测:25 次重画 / 0 次层更新)。这里保留一份是给 scrollToContent 之类
         //    「场景变了顺带动视口」的路径兜底,重复调用是幂等的。
+        // 素材库面板(外壳 B + D)读的是这一份:每块画布一份,不落盘
+        onLibraryChange={feed.set as never}
         onScrollChange={(scrollX, scrollY, zoom) => {
           const v = clampView({ scrollX, scrollY, zoom })
           layout(v)
@@ -798,6 +824,7 @@ export default function ExcalidrawCanvas({
             setKeysOpen(true)
           }
           syncRange(elements)
+          setPaperBg(appState.viewBackgroundColor === PAPER_BACKGROUND)
           const v = clampView(appState)
           layout(v)
           if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
@@ -840,6 +867,12 @@ export default function ExcalidrawCanvas({
             末尾接上本 App 的纸张/网格面板 —— 用户要它跟「画布背景」在同一处。 */}
         <MainMenu>
           <MainMenu.DefaultItems.SaveAsImage />
+          {/* 外壳菜单(宿主头行「⋯」开的):加「复制为 PNG」(引擎 copyAsPng,底色同导出,见 paper.ts) */}
+          {shellUi && (
+            <MainMenu.Item icon={<ClipboardCopy size={16} />} onSelect={() => shellEngine(api)?.run('copyAsPng')} data-board-copypng>
+              {t('excalicanvas.copyPng')}
+            </MainMenu.Item>
+          )}
           <MainMenu.DefaultItems.SearchMenu />
           {!phone && (
             <MainMenu.Item icon={<Keyboard size={16} />} shortcut="?" onSelect={() => setKeysOpen(true)} data-board-keys>
@@ -863,11 +896,24 @@ export default function ExcalidrawCanvas({
               <MainMenu.Separator />
             </>
           )}
-          <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />
+          {/* 外壳下主题由 App 统一下发,不给切换钮 */}
+          {!shellUi && <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />}
+          {/* 「画布背景」前面一项「跟纸面」(transparent,见 paper.ts);选了别的颜色就不勾 */}
+          {shellUi && (
+            <MainMenu.Item
+              icon={<Layers size={16} />}
+              selected={paperBg}
+              data-board-paperbg
+              onSelect={() => api?.updateScene({ appState: { viewBackgroundColor: PAPER_BACKGROUND }, captureUpdate: CaptureUpdateAction.IMMEDIATELY })}
+            >
+              {t('excalicanvas.paperBg')}
+            </MainMenu.Item>
+          )}
           <MainMenu.DefaultItems.ChangeCanvasBackground />
           <MainMenu.Separator />
           <MainMenu.ItemCustom>
-              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} />
+              {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
+              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
         {!viewMode && !phone && !embed && (
@@ -900,6 +946,20 @@ export default function ExcalidrawCanvas({
         createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
       {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
       {panelAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, panelAnchor)}
+      {propsAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, propsAnchor)}
+      {/* 右栏属性的空态:没选中、选择工具时引擎不画面板(显隐门不动),容器是空的 → 这句话(CSS 按 :empty 显隐) */}
+      {propsRoot && createPortal(<p className="amx-props-empty">{t('excalicanvas.propsEmpty')}</p>, propsRoot)}
+      {/* 选区浮条与四边「+」(外壳 B + D) */}
+      {floatBar && api && root && hostRef.current && (
+        <FloatBar
+          api={api}
+          root={root as HTMLElement}
+          host={hostRef.current}
+          dark={theme === 'dark'}
+          onMore={onRequestProps ?? (() => hostRef.current?.toggleAttribute('data-leftprops'))}
+        />
+      )}
+      {shellUi && api && root && shellEngine(api) && createPortal(<PlusHandles api={api} root={root as HTMLElement} />, root)}
       {layerHost &&
         createPortal(
           <>
@@ -977,11 +1037,13 @@ function BoardPanel({
   onSettings,
   uiMode,
   onUiMode,
+  showUiMode,
 }: {
   settings: BoardSettings
   onSettings: (patch: Partial<BoardSettings>) => void
   uiMode: BoardUiMode
   onUiMode: (v: BoardUiMode) => void
+  showUiMode: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const patch = onSettings
@@ -1020,14 +1082,18 @@ function BoardPanel({
         </>
       )}
       {/* 网格的设置 2026-10-17 搬去了底部视图岛的网格浮层(方案 A),这里只剩纸张与面板形态 */}
-      <div className="amx-bs-h">{t('excalicanvas.uiMode')} <span className="amx-bs-note">{t('excalicanvas.allBoards')}</span></div>
-      <div className="amx-bs-row">
-        {UI_MODES.map((m) => (
-          <button key={m.id} className="amx-bs-chip" data-on={uiMode === m.id || undefined} onClick={() => onUiMode(m.id)}>
-            {t(m.labelKey)}
-          </button>
-        ))}
-      </div>
+      {showUiMode && (
+        <>
+          <div className="amx-bs-h">{t('excalicanvas.uiMode')} <span className="amx-bs-note">{t('excalicanvas.allBoards')}</span></div>
+          <div className="amx-bs-row">
+            {UI_MODES.map((m) => (
+              <button key={m.id} className="amx-bs-chip" data-on={uiMode === m.id || undefined} onClick={() => onUiMode(m.id)}>
+                {t(m.labelKey)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <ToolbarResetRow />
     </div>
   )
