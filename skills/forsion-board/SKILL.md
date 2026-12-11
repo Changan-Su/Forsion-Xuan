@@ -101,7 +101,7 @@ tempIds do not survive the batch. A preferred `id` is kept unless it is taken; t
 
 | kind | Means | Fix |
 |---|---|---|
-| `overflow` | A label does not fit its shape. | Make the shape bigger (`update` width / height), shorten the label, or lower `fontSize`. |
+| `overflow` | A label does not fit its shape, or a connector's label is longer than the connector. | Make the shape bigger (`update` width / height), shorten the label, or lower `fontSize`; for a connector, `move` its shapes apart. |
 | `overlap` | Two shapes intersect (shapes inside a larger "zone" shape and members of one group are fine). | `move` one with `at` (e.g. `right_of` the other) or `dx` / `dy`. |
 | `arrow_crosses` | An arrow passes through a shape that is not one of its ends. | Move the shape out of the way, or move one end so the path is clear. |
 

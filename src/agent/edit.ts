@@ -319,8 +319,8 @@ class Editor {
     const lastRowTop = Math.max(...kids.map((k) => bbox(k).minY))
     const row = kids.filter((k) => bbox(k).minY >= lastRowTop - 10)
     const rowRight = Math.max(...row.map((k) => bbox(k).maxX))
-    if (rowRight + 40 + w <= f.x + Math.max(f.width, 600) - FRAME_PAD) return nudgeFree(rowRight + 40, lastRowTop, w, h, 'right', kids.map(bbox))
-    return { x: f.x + FRAME_PAD, y: box.maxY + 40 }
+    if (rowRight + 60 + w <= f.x + Math.max(f.width, 600) - FRAME_PAD) return nudgeFree(rowRight + 60, lastRowTop, w, h, 'right', kids.map(bbox))
+    return { x: f.x + FRAME_PAD, y: box.maxY + 60 }
   }
   /** Top-left for a w×h box from x / y / at / frame, else the default slot. */
   position(o: { x?: unknown; y?: unknown; at?: BoardAt }, w: number, h: number, frameId: string | null, skip: ReadonlySet<string>): { x: number; y: number } {

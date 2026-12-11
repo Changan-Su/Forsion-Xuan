@@ -36,11 +36,25 @@ export function checkScene(scene: SceneLike, onlyIds?: readonly string[]): Board
   const involves = (...ids: string[]) => !only || ids.some((id) => only.has(id))
   const issues: BoardLayoutIssue[] = []
 
-  // overflow: bound text larger than the room its container gives it (arrow labels float, they cannot overflow).
+  // overflow: bound text larger than the room its container gives it; for a connector, a label longer than the
+  // connector itself (it then hides the line and its arrowhead).
   for (const t of live) {
     if (t.type !== 'text' || !t.containerId) continue
     const c = byId.get(t.containerId)
-    if (!c || LINEAR.has(c.type) || !involves(c.id, t.id)) continue
+    if (!c || !involves(c.id, t.id)) continue
+    if (LINEAR.has(c.type)) {
+      const pts = absPoints(c)
+      let len = 0
+      for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+      const dx = pts[pts.length - 1][0] - pts[0][0]
+      const dy = pts[pts.length - 1][1] - pts[0][1]
+      const d = Math.hypot(dx, dy) || 1
+      const along = (Math.abs(dx) / d) * t.width + (Math.abs(dy) / d) * t.height
+      if (along + 16 > len) {
+        issues.push({ kind: 'overflow', ids: [c.id], note: `label of ${c.type} ${c.id} (${r(along)} px along it) is longer than the ${c.type} (${r(len)} px); move the connected shapes apart or shorten the label` })
+      }
+      continue
+    }
     const room = labelRoom(c)
     if (t.width > room.w + TOL || t.height > room.h + TOL) {
       issues.push({

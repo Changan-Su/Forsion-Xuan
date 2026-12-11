@@ -376,3 +376,10 @@ test('render selection: frame, ids plus labels and connectors between them', () 
   assert.equal(A.exportScale(100, 50, 1600), 2, 'small scenes are drawn at 2×, never more')
   assert.equal(A.exportScale(3200, 100, 1600), 0.5)
 })
+
+test('check: a connector label longer than its connector is an overflow', async () => {
+  const res = await edit({ elements: [rect('r1', 0, 0), rect('r2', 140, 0)] }, { ops: [{ op: 'connect', tempId: 'e', from: 'r1', to: 'r2', label: 'a long label here' }] })
+  assert.deepEqual(res.issues.map((i) => `${i.kind}:${i.ids[0]}`), [`overflow:${res.idMap.e}`])
+  const roomy = await edit({ elements: [rect('r1', 0, 0), rect('r2', 400, 0)] }, { ops: [{ op: 'connect', from: 'r1', to: 'r2', label: 'a long label here' }] })
+  assert.deepEqual(roomy.issues, [])
+})

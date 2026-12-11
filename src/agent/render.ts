@@ -27,7 +27,8 @@ export async function renderScene(lib: AgentLib, engine: AgentEngine, scene: Sce
       exportingFrame: frame,
       appState: {
         exportBackground: true,
-        viewBackgroundColor: dark ? '#121212' : '#ffffff',
+        // Dark export inverts colours itself: give it the light background, it comes out dark.
+        viewBackgroundColor: '#ffffff',
         exportWithDarkMode: dark,
         frameRendering: { enabled: true, name: true, outline: true, clip: true },
       },
