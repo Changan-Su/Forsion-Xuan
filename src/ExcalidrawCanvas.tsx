@@ -360,11 +360,11 @@ export default function ExcalidrawCanvas({
   useEffect(() => setBoardSignalTheme(theme), [theme])
 
   /** 引擎的提示行只在第一次打开白板时出一次(12-11 方案 A):3 秒,淡出走 CSS(board.css),到点卸掉标记。
-   *  手机、Desk 磁贴、分享页不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
+   *  手机、Desk 磁贴、分享页、嵌入外壳(笔记里的白板卡片)不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
   const [hint, setHint] = useState(false)
   useEffect(() => {
     // 藏在后台标签里挂载的不算「出过」:那 3 秒没人看得见
-    if (!api || preview || viewMode || phone || hintShown || !hostRef.current?.offsetWidth) return
+    if (!api || preview || viewMode || phone || embed || hintShown || !hostRef.current?.offsetWidth) return
     hintShown = true
     try {
       if (localStorage.getItem(HINT_KEY)) return
@@ -378,7 +378,7 @@ export default function ExcalidrawCanvas({
       window.clearTimeout(id)
       setHint(false) // 中途换成手机档 / 卸载:计时器没了,标记也一起收
     }
-  }, [api, preview, viewMode, phone])
+  }, [api, preview, viewMode, phone, embed])
 
   // 合并按钮记住「最近用过的成员」。键盘直接按 r/d/o/a/l 也算 —— 所以只能盯 appState,不能只在点击时记。
   useEffect(() => {

@@ -190,8 +190,10 @@
 .amx-boardhost[data-chrome='embed'] .excalidraw .App-toolbar > .HintViewer,
 .amx-boardhost[data-chrome='embed'] .excalidraw .zoom-actions,
 .amx-boardhost[data-chrome='embed'] .excalidraw .sidebar-trigger__label-element { display: none; }
-/* 精简条的选中底自己画在按钮上:不跟着整条工具胶囊的选中底画法走(那边改成滑块时这里不至于没了选中态);「⋯」亮起同理 */
-.amx-boardhost[data-chrome='embed'] .excalidraw .amx-toolbar[data-embed] .amx-tool[data-on] { background: var(--color-primary-light); color: var(--color-primary); }
+/* 透明底(跟纸面)的白板在卡片里透出卡面色,不铺纸面色(上面 :not([data-preview]) 那条);写了颜色的白板画布自己盖住 */
+.amx-boardhost[data-chrome='embed'] .excalidraw { background-color: var(--bg-card, var(--bg, var(--default-bg-color))); }
+/* 「⋯」亮起(当前工具不在精简六颗里)的底:选中底滑块只跟 data-tool,落不到它身上,这里自己画 */
+.amx-boardhost[data-chrome='embed'] .excalidraw .amx-tool[data-more][data-on] { background: var(--color-primary-light); }
 /* 展开着时「⋯」带一层悬停底,看得出这一条是它点开的 */
 .amx-boardhost[data-chrome='embed'] .excalidraw .amx-tool[data-more][aria-expanded='true'] { background: var(--button-hover-bg, rgba(127, 127, 127, 0.12)); }
 /* 卡片窄过完整布局时(展开态约 510px 宽)工具条折行,「⋯」不会被挤出卡片外、收不回去。

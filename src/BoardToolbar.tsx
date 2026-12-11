@@ -150,6 +150,14 @@ function letterOf(id: ToolId, g: GroupState): string | null {
   return (TOOL_LETTERS as Record<string, string>)[member] ?? null
 }
 
+/** 悬停提示「矩形 R · 2」= 名字 + 字母键 + 数字键,和按钮上的 aria-keyshortcuts 同源。
+ *  合并按钮的提示写当前成员,读屏名(label)照旧是这颗按钮本身(「形状」)。工具条和嵌入精简条(EmbedToolbar)共用。 */
+export function toolHint(id: ToolId, g: GroupState, digit: string | null, label: string): { title: string; keys: string[] } {
+  const name = id === 'shape' ? SHAPE_LABELS[g.shape] : id === 'line' ? LINE_LABELS[g.line] : label
+  const keys = [letterOf(id, g), digit].filter(Boolean) as string[]
+  return { title: [name, keys.join(' · ')].filter(Boolean).join(' '), keys }
+}
+
 export function iconOf(id: ToolId, g: GroupState): typeof Square {
   switch (id) {
     case 'lock':
@@ -201,9 +209,11 @@ const SEGS: Segment[] = ['left', 'mid', 'right']
  *  按两条边(left / right)定位 —— 别改成 width:三者同时有值时 right 被忽略,后沿就不动了。
  *  - 第一次出现 / 引擎重挂了锚点(整条工具岛重建)/ 拖动排序中:不过渡,直接到位(data-snap)。
  *  - 往右走写 data-dir=r(左沿晚出发),往左走写 l;CSS 那边按它挑哪条边延迟。
- *  量 offsetLeft 而不是 getBoundingClientRect:后者带着宿主的界面缩放补偿,前者是本地 px。 */
-function useToolThumb(rootRef: React.RefObject<HTMLDivElement | null>, thumbRef: React.RefObject<HTMLSpanElement | null>, ready: boolean): void {
-  const last = useRef<{ l: number; r: number; w: number } | null>(null)
+ *  量 offsetLeft 而不是 getBoundingClientRect:后者带着宿主的界面缩放补偿,前者是本地 px。
+ *  上下两条边也按按钮写(top / bottom):嵌入外壳的窄卡片里工具条会折成几行,只写左右的话滑块会竖着贯穿所有行;
+ *  换了行就直接到位,不横着滑。单行时按钮顶天立地,写出来的就是 0 / 0,和原来一样。 */
+export function useToolThumb(rootRef: React.RefObject<HTMLDivElement | null>, thumbRef: React.RefObject<HTMLSpanElement | null>, ready: boolean): void {
+  const last = useRef<{ l: number; r: number; t: number; b: number; w: number } | null>(null)
   const place = (force = false): void => {
     const root = rootRef.current
     const thumb = thumbRef.current
@@ -217,15 +227,19 @@ function useToolThumb(rootRef: React.RefObject<HTMLDivElement | null>, thumbRef:
     const w = root.clientWidth
     const l = btn.offsetLeft
     const r = w - (btn.offsetLeft + btn.offsetWidth)
+    const t = btn.offsetTop
+    const b = root.clientHeight - (btn.offsetTop + btn.offsetHeight)
     const prev = last.current
-    if (!force && prev && prev.l === l && prev.r === r && !thumb.hidden) return
-    const snap = force || !prev || thumb.hidden || root.hasAttribute('data-dragging')
+    if (!force && prev && prev.l === l && prev.r === r && prev.t === t && prev.b === b && !thumb.hidden) return
+    const snap = force || !prev || thumb.hidden || root.hasAttribute('data-dragging') || prev.t !== t
     thumb.hidden = false
     if (snap) thumb.setAttribute('data-snap', '')
     else thumb.dataset.dir = l > prev.l ? 'r' : 'l'
     thumb.style.left = `${l}px`
     thumb.style.right = `${r}px`
-    last.current = { l, r, w }
+    thumb.style.top = `${t}px`
+    thumb.style.bottom = `${b}px`
+    last.current = { l, r, t, b, w }
     // 到位之后再把过渡还回去:强制一次样式计算,下一次挪动才有动画
     if (snap) {
       void thumb.offsetWidth
@@ -357,11 +371,8 @@ export default function BoardToolbar({
             const Icon = iconOf(id, g)
             const on = isActive(id, ui, pen)
             const digit = seg === 'mid' ? digitFor(i) : null
-            // 合并按钮提示写当前成员(「矩形 R · 2」),读屏名照旧是这颗按钮本身(「形状」)
             const label = t(LABEL_KEYS[id])
-            const name = id === 'shape' ? SHAPE_LABELS[g.shape] : id === 'line' ? LINE_LABELS[g.line] : label
-            const letter = letterOf(id, g)
-            const keys = [letter, digit].filter(Boolean) as string[]
+            const { title, keys } = toolHint(id, g, digit, label)
             return (
               <button
                 key={id}
@@ -371,7 +382,7 @@ export default function BoardToolbar({
                 data-drag={drag?.id === id || undefined}
                 data-digit={digit ?? undefined}
                 className="amx-tool"
-                title={[name, keys.join(' · ')].filter(Boolean).join(' ')}
+                title={title}
                 aria-label={label}
                 aria-keyshortcuts={keys.join(' ') || undefined}
                 aria-pressed={on}

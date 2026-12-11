@@ -11,10 +11,13 @@
  *     后者会让「⋯」一直亮着。
  *  ⚠️ 两态之间整条换根(精简 div ↔ BoardToolbar),点下去的那颗「⋯」随之销毁,焦点掉到 body ——
  *     数字键(只认 .excalidraw 里的目标)和引擎快捷键(只听自己容器)就全哑了,键盘也没法再按一次收回。
- *     所以切换后把焦点交给新的「⋯」。 */
+ *     所以切换后把焦点交给新的「⋯」。
+ *  精简条和整条工具胶囊长一个样:悬停提示「矩形 R · 2」走同一个 toolHint,选中底是同一块滑块(useToolThumb)。
+ *  精简条单独成一个组件(CompactStrip),每次收起都重挂:滑块的「上一次落点」记在 hook 里,
+ *  不重挂的话换了一块新的滑块节点却以为位置没变,就不给它写落点了。 */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Ellipsis } from 'lucide-react'
-import BoardToolbar, { LABEL_KEYS, activateTool, iconOf, isActive, type ToolRefs } from './BoardToolbar'
+import BoardToolbar, { LABEL_KEYS, activateTool, iconOf, isActive, toolHint, useToolThumb, type ToolRefs } from './BoardToolbar'
 import { digitFor, getToolbarLayout, subscribeToolbarLayout, type ToolId } from './toolbarOrder'
 import { registerMessages, useI18n } from '@xuan/host'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
@@ -41,7 +44,6 @@ export default function EmbedToolbar({
   onToggle: () => void
 }): React.JSX.Element | null {
   const { t } = useI18n()
-  const layout = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
   const moreRef = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   useEffect(() => {
@@ -50,11 +52,10 @@ export default function EmbedToolbar({
     moreRef.current?.focus({ preventScroll: true })
   }, [open])
   if (!api) return null
-  const g = refs.group.current
-  const pen = refs.pen.current
-  const hiddenOn = !EMBED_TOOLS.some((id) => isActive(id, ui, pen))
+  const hiddenOn = !EMBED_TOOLS.some((id) => isActive(id, ui, refs.pen.current))
   const more = t('boardtoolbar.more')
-  // 「⋯」两态都接在同一条 .amx-toolbar 里(展开态经 BoardToolbar 的 trailing 槽),条的皮对两态一视同仁
+  // 「⋯」两态都接在同一条 .amx-toolbar 里(展开态经 BoardToolbar 的 trailing 槽),条的皮对两态一视同仁。
+  // 它没有 data-tool,滑块不会落到它身上;亮起时的底由 board.css 末尾那块自己画。
   const tail = (
     <>
       <span className="amx-toolbar-sep" aria-hidden />
@@ -77,24 +78,49 @@ export default function EmbedToolbar({
     </>
   )
   if (open) return <BoardToolbar api={api} ui={ui} refs={refs} trailing={tail} />
+  return <CompactStrip api={api} ui={ui} refs={refs} tail={tail} />
+}
+
+function CompactStrip({
+  api,
+  ui,
+  refs,
+  tail,
+}: {
+  api: ExcalidrawImperativeAPI
+  ui: BoardUi
+  refs: ToolRefs
+  tail: React.ReactNode
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const layout = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const thumbRef = useRef<HTMLSpanElement>(null)
+  useToolThumb(rootRef, thumbRef, true)
+  const g = refs.group.current
+  const pen = refs.pen.current
   return (
-    <div className="amx-toolbar" data-embed="">
+    <div className="amx-toolbar" ref={rootRef} data-embed="">
+      <span className="amx-tool-thumb" ref={thumbRef} aria-hidden />
       {EMBED_TOOLS.map((id) => {
         const Icon = iconOf(id, g)
         const on = isActive(id, ui, pen)
+        // 数字键照完整布局的中段(精简条里不连续,只进提示和 aria-keyshortcuts,同整条工具胶囊)
         const i = layout.mid.indexOf(id)
-        // 键位照完整布局的中段:悬停提示写出来,角标不画(精简条里的数字不连续,画出来反倒误导)
         const digit = i >= 0 ? digitFor(i) : null
         const label = t(LABEL_KEYS[id])
+        const { title, keys } = toolHint(id, g, digit, label)
         return (
           <button
             key={id}
             type="button"
             data-tool={id}
             data-on={on || undefined}
+            data-digit={digit ?? undefined}
             className="amx-tool"
-            title={digit ? `${label} — ${digit}` : label}
+            title={title}
             aria-label={label}
+            aria-keyshortcuts={keys.join(' ') || undefined}
             aria-pressed={on}
             onClick={() => activateTool(id, api, refs)}
           >

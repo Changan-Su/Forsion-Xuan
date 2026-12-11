@@ -54,9 +54,22 @@ test('collapsed: six tools in order, then a separator and the more button', () =
   assert.ok(html.indexOf('amx-toolbar-sep') < html.indexOf('data-more'))
   assert.match(more(html), /aria-expanded="false"/)
   assert.match(more(html), /title="boardtoolbar\.more"/)
-  // 数字键照完整布局的中段:文字是第 6 个(荧光笔占着 5),精简态不画角标
-  assert.match(html, /title="boardtoolbar\.toolText — 6"/)
-  assert.doesNotMatch(html, /amx-tool-key/)
+  // 数字键照完整布局的中段:文字是第 6 个(荧光笔占着 5);提示与整条工具胶囊同一个格式「名字 字母 · 数字」
+  assert.match(html, /title="boardtoolbar\.toolText T · 6"/)
+  assert.match(html, /data-tool="text" data-digit="6"/)
+  assert.match(html, /aria-keyshortcuts="T 6"/)
+  // 合并按钮写当前成员
+  assert.match(html, /title="boardtoolbar\.shapeRectangle R · 2"/)
+  // 选中底是整条工具胶囊那块滑块
+  assert.equal((html.match(/amx-tool-thumb/g) || []).length, 1)
+})
+
+test('compact buttons carry the same hint and shortcut attributes as the full toolbar', () => {
+  const attrs = (html, id) => html.match(new RegExp(`<button[^>]*data-tool="${id}"[^>]*>`))[0]
+    .match(/ (title|data-digit|aria-keyshortcuts|aria-label)="[^"]*"/g).sort()
+  const compact = render()
+  const full = render({ open: true })
+  for (const id of EMBED_TOOLS) assert.deepEqual(attrs(compact, id), attrs(full, id), id)
 })
 
 test('expanded: the full three-segment layout with the more button at the end of the same strip', () => {
