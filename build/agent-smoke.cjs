@@ -206,6 +206,92 @@ async function main() {
     assert.deepEqual(live(await page.canvasScene()), live(r2.scene), 'remote merge stays out of history')
     ok('remote merge without agentTurn is not undoable (unchanged behaviour)')
 
+    console.log('send to agent')
+    // Right-click "Send to Tangu" (onSendToAgent, agentMenu.tsx) on the real mounted canvas. Fixed viewport so scene →
+    // screen is plain arithmetic. The live menu skips [data-amx-exit] (the skin's exit-animation clone of a closed menu).
+    const VIEW = { x: 120, y: 160, z: 1 }
+    const LIVE = '.context-menu-popover:not([data-amx-exit])'
+    const ITEM = `${LIVE} [data-testid="sendToAgent"]`
+    const pw = page.page
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const sm = byId(r2.scene)
+    const at = async (id) => {
+      const e = sm.get(id)
+      const r = await pw.evaluate(() => { const b = document.querySelector('.excalidraw').getBoundingClientRect(); return { left: b.left, top: b.top } })
+      return { x: r.left + (e.x + e.width / 2 + VIEW.x) * VIEW.z, y: r.top + (e.y + e.height / 2 + VIEW.y) * VIEW.z }
+    }
+    const blank = async () => {
+      const r = await pw.evaluate(() => { const b = document.querySelector('.excalidraw').getBoundingClientRect(); return { right: b.right, bottom: b.bottom } })
+      return { x: r.right - 60, y: r.bottom - 90 }
+    }
+    const openMenu = async (p) => {
+      await pw.mouse.click(p.x, p.y, { button: 'right' })
+      await pw.waitForSelector(`${LIVE} ul.context-menu > li`, { timeout: 5000 })
+    }
+    const closeMenu = async () => {
+      const b = await blank()
+      await pw.mouse.click(b.x - 300, b.y) // outside the menu (Escape does not reach an unfocused menu)
+      await pw.waitForFunction((sel) => !document.querySelector(sel), LIVE, { timeout: 5000 })
+    }
+    const sent = () => pw.evaluate(() => window.__sentToAgent)
+    const clickItem = async (n) => {
+      await pw.click(ITEM)
+      await pw.waitForFunction((k) => window.__sentToAgent.length === k, n, { timeout: 5000 })
+      await pw.waitForFunction((sel) => !document.querySelector(sel), LIVE, { timeout: 5000 })
+    }
+    await page.mountCanvas(r2.scene, { sendToAgent: true, viewport: VIEW })
+    await openMenu(await at(login))
+    assert.equal(await pw.evaluate((sel) => document.querySelector(sel + ' ul.context-menu > li')?.dataset.testid, LIVE), 'sendToAgent', 'item heads the live menu')
+    assert.equal((await pw.textContent(ITEM)).trim(), 'Send to Tangu')
+    await clickItem(1)
+    const one = (await sent())[0]
+    const lr = sm.get(login)
+    assert.deepEqual(one.elements, [{ id: login, type: 'rectangle', text: '登录页面' }], 'single element: id, type, label')
+    assert.deepEqual(one.bounds, { x: Math.round(lr.x), y: Math.round(lr.y), width: Math.round(lr.x + lr.width) - Math.round(lr.x), height: Math.round(lr.y + lr.height) - Math.round(lr.y) })
+    ok('right-click a shape → "Send to Tangu" heads the menu → callback gets its id, type, label and box; menu closes')
+
+    // Shift-click adds the ellipse; right-click on an already selected shape keeps both.
+    const hp = await at(home)
+    await pw.keyboard.down('Shift')
+    await pw.mouse.click(hp.x, hp.y)
+    await pw.keyboard.up('Shift')
+    await openMenu(await at(login))
+    await clickItem(2)
+    assert.deepEqual((await sent())[1].elements.map((e) => [e.id, e.text]).sort(), [[home, '首页'], [login, '登录页面']].sort(), 'two shapes with labels')
+    ok('multi-selection is sent whole (shift-click + right-click)')
+
+    // Select all, then right-click blank canvas: the canvas menu offers it for the kept selection (arrow labels, free text).
+    const bp = await blank()
+    await pw.mouse.click(bp.x, bp.y)
+    await pw.keyboard.press(`${mod}+a`)
+    await openMenu(bp)
+    await clickItem(3)
+    const all = (await sent())[2]
+    const want = r2.scene.elements.filter((e) => !e.isDeleted && !(e.type === 'text' && e.containerId))
+    assert.deepEqual(all.elements.map((e) => e.id).sort(), want.map((e) => e.id).sort(), 'select all → every element once, bound labels folded')
+    const texts = new Map(all.elements.map((e) => [e.id, e.text]))
+    assert.equal(texts.get(r2.idMap.e1), '提交', 'arrow label')
+    assert.equal(texts.get(r2.idMap.e2), '是', 'arrow label')
+    assert.equal(texts.get(note), '用户登录流程', 'free text')
+    ok(`select all + right-click blank canvas → ${all.elements.length} elements, arrow labels and free text included`)
+
+    // Nothing selected → the canvas menu has no item.
+    await pw.keyboard.press('Escape')
+    await pw.mouse.click(bp.x, bp.y)
+    await openMenu(bp)
+    assert.equal(await pw.$(ITEM), null, 'no item without a selection')
+    await closeMenu()
+    ok('no selection → no item (canvas menu opened, item absent)')
+
+    // Host without onSendToAgent → never an item, even on a selected shape.
+    await page.mountCanvas(r2.scene, { viewport: VIEW })
+    await openMenu(await at(login))
+    assert.ok(await pw.$(`${LIVE} [data-testid="copy"], ${LIVE} [data-testid="deleteSelectedElements"]`), 'element menu is open')
+    assert.equal(await pw.$(ITEM), null, 'no item when the prop is absent')
+    await closeMenu()
+    assert.deepEqual(await sent(), [])
+    ok('prop absent → element menu has no item')
+
     assert.deepEqual(page.errors.filter((e) => !/Failed to load resource|net::ERR_FAILED/.test(e)), [], 'no page errors')
     console.log('agent smoke passed')
   } finally {

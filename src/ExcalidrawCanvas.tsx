@@ -40,6 +40,7 @@ import {
   type Bounds,
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
+import { agentContextMenu } from './agentMenu'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -202,6 +203,7 @@ export default function ExcalidrawCanvas({
   settings,
   onSettings,
   onSceneChange,
+  onSendToAgent,
   registerApplier,
   viewMode = false,
   preview = false,
@@ -709,6 +711,7 @@ export default function ExcalidrawCanvas({
     >
       <Excalidraw
         onExcalidrawAPI={setApi}
+        onContextMenu={agentContextMenu(onSendToAgent)}
         initialData={seed.data}
         theme={theme}
         langCode={langCode}

@@ -12,6 +12,9 @@ export interface CanvasProps {
   /** 只传**改动的字段**:两次点击间设置还没落盘,传整份会把上一次改回去(见 drawingStore.setSettings)。 */
   onSettings: (patch: Partial<BoardSettings>) => void
   onSceneChange: (readScene: () => string, penDown: boolean) => void
+  /** Right-click "Send to Tangu" (agentMenu.tsx): with a selection, the element / canvas menu gets that item on top and
+   *  clicking it hands the host a BoardSelectionRef. Absent = no item (older hosts unchanged). */
+  onSendToAgent?: (ref: BoardSelectionRef) => void
   /** drawingStore 的远端应用器挂钩:外部变更(watcher/SSE)到达时把远端场景元素级合并进活画布。
    *  The second argument marks a write made by the agent (see RemoteApplyOptions); without it the merge stays out of
    *  the board's undo history, as remote edits always have. */
@@ -37,4 +40,22 @@ export interface CanvasProps {
 export interface RemoteApplyOptions {
   /** The agent run / turn that made the write (e.g. the runId journaled for the chat card's undo). */
   agentTurn: string
+}
+
+/** What onSendToAgent hands the host: the current selection, built by boardSelectionRef (boardSelection.ts). */
+export interface BoardSelectionRef {
+  /** Selected elements in scene (z) order. A container's / arrow's label is folded into it (the bound text element is
+   *  not listed on its own); a frame's children are not expanded (read them with board_read `frame`). */
+  elements: BoardSelectionElement[]
+  /** Axis-aligned box around the selection (labels and rotation included), board coordinates, rounded. */
+  bounds: { x: number; y: number; width: number; height: number }
+}
+
+export interface BoardSelectionElement {
+  id: string
+  /** Engine element type: rectangle, ellipse, diamond, arrow, line, text, freedraw, image, frame, … */
+  type: string
+  /** Visible text: a text element's text, a shape's / arrow's label, a frame's name (trimmed, at most 1000 chars).
+   *  Absent when there is none. */
+  text?: string
 }

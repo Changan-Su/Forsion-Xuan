@@ -12,7 +12,9 @@
  *   page.page                          → the Playwright Page;  page.errors → page errors / console errors seen
  *
  *   Board history probe (mounts the real Canvas):
- *   await page.mountCanvas(scene)      → mounts <Canvas> with a registerApplier hook
+ *   await page.mountCanvas(scene, opts)→ mounts <Canvas> with a registerApplier hook (replacing the previous one);
+ *                                        opts.viewport = initialViewport {x, y, z}; opts.sendToAgent = pass onSendToAgent
+ *                                        (refs collected in window.__sentToAgent)
  *   await page.applyRemote(scene, opts)→ calls the canvas applier (opts = { agentTurn } for agent writes)
  *   await page.canvasScene()           → the canvas's current scene (parsed serializeAsJSON)
  *   await page.undo()                  → Ctrl/Cmd+Z on the canvas
@@ -127,19 +129,23 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
     render: (scene, opts) => call(([s, o]) => window.__xuan.agent.render(s, o), scene, opts ?? {}),
     check: (scene, onlyIds) => call(([s, ids]) => window.__xuan.agent.check(s, ids), scene, onlyIds ?? null),
     fonts: () => page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family, status: f.status }))),
-    async mountCanvas(scene) {
-      await call(([s]) => new Promise((resolve) => {
+    async mountCanvas(scene, opts = {}) {
+      await call(([s, o]) => new Promise((resolve) => {
         const H = window.__xuanHostShim
         const settings = { gridH: 0, gridV: 0, paper: null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0 }
         window.__applier = null
         window.__readScene = null
-        const root = H.reactClient.createRoot(document.getElementById('canvas'))
+        window.__sentToAgent = []
+        if (window.__canvasRoot) window.__canvasRoot.unmount()
+        const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
         root.render(H.React.createElement(window.__xuan.Canvas, {
           initialData: s, theme: 'light', langCode: 'en', settings, onSettings() {},
+          ...(o.viewport ? { initialViewport: o.viewport } : {}),
+          ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
           onSceneChange(read) { window.__readScene = read },
           registerApplier(fn) { window.__applier = fn; resolve(); return () => { window.__applier = null } },
         }))
-      }), scene)
+      }), scene, opts)
       await page.waitForFunction(() => !!document.querySelector('.excalidraw canvas'))
     },
     applyRemote: (scene, opts) => call(([s, o]) => window.__applier(s, o || undefined), scene, opts ?? null),
