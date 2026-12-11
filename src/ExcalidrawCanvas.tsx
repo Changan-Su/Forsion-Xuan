@@ -368,7 +368,7 @@ export default function ExcalidrawCanvas({
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
   /** 宿主外壳(方案 B + D)总开关:浮条、四边「+」、菜单 / 素材库交给宿主都看它。手机档 / Desk 磁贴 / 只读分享页不接。
-   *  嵌入卡(chrome === 'embed')不传 registerShell;嵌入卡会话合进来以后在这一行与上 `&& !embed`。 */
+   *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
   const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
   const [feed] = useState(() => new LibraryFeed())
   const { propsRoot, propsSlot } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, feed })
