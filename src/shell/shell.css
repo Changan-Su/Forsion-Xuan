@@ -28,6 +28,10 @@
   --button-border: inherit; --button-bg: inherit; --button-hover-bg: inherit; /* 那条类(深色档另有一条)给的按钮无框底色也不要 */
 }
 .excalidraw.amx-props-host .amx-props-island .buttonList { padding: 0; }
+/* 滑杆(透明度)的轨道是引擎写的行内 linear-gradient(… var(--button-bg) …),没有回落值:上面把 --button-bg 放空之后
+   整条 background 失效,轨道看不见(按钮读的是带回落的 var(--button-bg, 岛底色),不受影响)。滑杆自己补回画布左侧那块的值。 */
+.excalidraw.amx-props-host .range-input { --button-bg: var(--color-surface-mid); }
+.excalidraw.amx-props-host.theme--dark .range-input { --button-bg: var(--color-surface-high); }
 .excalidraw.amx-props-host .amx-props-slot:not(:empty) + .amx-props-empty { display: none; }
 .excalidraw.amx-props-host .amx-props-empty {
   margin: 24px 4px; text-align: center; color: var(--text-muted);

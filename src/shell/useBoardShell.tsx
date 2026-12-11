@@ -53,6 +53,22 @@ export function placeMenu(menu: HTMLElement, anchor: HTMLElement): void {
   menu.setAttribute('data-amx-shell', '')
 }
 
+/** 把容器里引擎滑杆(透明度等)的数值气泡按引擎同一个公式重新摆一遍。引擎只在滑杆挂上 / 改值时量一次输入框宽:
+ *  右栏是展开动画里从宽 0 长出来的,面板在宽 0 时挂上,气泡就停在 left:-8px(12-11 真窗口,右栏收着时 5 次 5 次)。 */
+export function placeRangeBubbles(root: HTMLElement): void {
+  for (const input of root.querySelectorAll<HTMLInputElement>('.range-wrapper > .range-input')) {
+    const bubble = input.parentElement?.querySelector<HTMLElement>('.value-bubble')
+    const w = input.offsetWidth
+    if (!bubble || !w) continue
+    const min = Number(input.min) || 0
+    const max = input.max === '' ? 100 : Number(input.max)
+    const thumb = parseFloat(getComputedStyle(input).getPropertyValue('--slider-thumb-size')) || 16
+    const pct = ((Number(input.value) - min) / (max - min || 1)) * 100
+    const left = `${(pct / 100) * (w - thumb) + thumb / 2}px`
+    if (bubble.style.left !== left) bubble.style.left = left
+  }
+}
+
 /** 宿主给的素材库挂载点(右栏标签里)。key 给 createPortal。 */
 export type LibrarySlot = { el: HTMLElement; key: string }
 
@@ -177,6 +193,14 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
     setPropsSlot(engine.key, full ? null : props.slot)
     rerender((n) => n + 1)
   }, [props, full, api])
+
+  // 右栏容器尺寸一变(展开动画、拖宽右栏),滑杆的数值气泡跟着重摆(见 placeRangeBubbles)
+  useEffect(() => {
+    if (!props || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => placeRangeBubbles(props.root))
+    ro.observe(props.root)
+    return () => ro.disconnect()
+  }, [props])
 
   // 深浅 / 界面缩放变了:右栏容器跟着变(素材库是画布树里的 portal,跟着画布重渲)
   useEffect(() => {
