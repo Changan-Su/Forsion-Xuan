@@ -21,7 +21,7 @@ import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
 import { PAPER_BACKGROUND } from './paper'
-import { shellEngine } from './shell/engine'
+import { runAfterMenuCloses, shellEngine } from './shell/engine'
 import { useBoardShell } from './shell/useBoardShell'
 import LibraryPanel, { LibraryFeed } from './shell/LibraryPanel'
 import FloatBar from './shell/FloatBar'
@@ -869,7 +869,7 @@ export default function ExcalidrawCanvas({
           <MainMenu.DefaultItems.SaveAsImage />
           {/* 外壳菜单(宿主头行「⋯」开的):加「复制为 PNG」(引擎 copyAsPng,底色同导出,见 paper.ts) */}
           {shellUi && (
-            <MainMenu.Item icon={<ClipboardCopy size={16} />} onSelect={() => shellEngine(api)?.run('copyAsPng')} data-board-copypng>
+            <MainMenu.Item icon={<ClipboardCopy size={16} />} onSelect={() => api && runAfterMenuCloses(api, 'copyAsPng', () => alive.current)} data-board-copypng>
               {t('excalicanvas.copyPng')}
             </MainMenu.Item>
           )}
