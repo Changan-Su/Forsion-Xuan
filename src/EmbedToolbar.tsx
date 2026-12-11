@@ -1,0 +1,94 @@
+/** 嵌入精简外壳(`chrome="embed"`,笔记里白板卡片的原地编辑)用的工具岛。
+ *
+ *  精简态只出六颗:选择 / 形状 / 线 / 画笔 / 文字 / 橡皮,后面一条分隔线 + 「⋯」。
+ *  点「⋯」= 原地换成用户完整的三段布局(就是 BoardToolbar 本体,拖动排序照旧),再点收回。
+ *  精简态不拖动排序;数字快捷键不归这里管(ExcalidrawCanvas 按完整布局的中段映射,一字没改)。
+ *
+ *  ⚠️ 展开与否由画布持有(`open` / `onToggle`):本组件 portal 进引擎的 `.App-toolbar`,
+ *     引擎重挂那块 DOM 时这里会卸载重建,状态放组件里就会自己收回去(同 ExcalidrawCanvas 里笔 / 合并按钮的 ref)。
+ *  ⚠️ 当前工具不在六颗里(荧光笔、抓手、画框…)时「⋯」亮起,当前工具不能从界面上消失。
+ *     判据是「六颗都没亮」,不是「藏起来的某颗亮了」—— 锁是修饰而不是工具,文件里带着锁打开时
+ *     后者会让「⋯」一直亮着。 */
+import { useSyncExternalStore } from 'react'
+import { Ellipsis } from 'lucide-react'
+import BoardToolbar, { LABEL_KEYS, activateTool, iconOf, isActive, type ToolRefs } from './BoardToolbar'
+import { digitFor, getToolbarLayout, subscribeToolbarLayout, type ToolId } from './toolbarOrder'
+import { registerMessages, useI18n } from '@xuan/host'
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
+import type { BoardUi } from './boardUi'
+
+registerMessages({
+  'boardtoolbar.more': { zh: '更多工具', en: 'More tools' },
+})
+
+/** 精简态的六颗,顺序即显示顺序(方案页 toolsMini)。 */
+export const EMBED_TOOLS: readonly ToolId[] = ['selection', 'shape', 'line', 'freedraw', 'text', 'eraser']
+
+export default function EmbedToolbar({
+  api,
+  ui,
+  refs,
+  open,
+  onToggle,
+}: {
+  api: ExcalidrawImperativeAPI | null
+  ui: BoardUi
+  refs: ToolRefs
+  open: boolean
+  onToggle: () => void
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  const layout = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
+  if (!api) return null
+  const g = refs.group.current
+  const pen = refs.pen.current
+  const hiddenOn = !EMBED_TOOLS.some((id) => isActive(id, ui, pen))
+  const more = t('boardtoolbar.more')
+  // 「⋯」两态都接在同一条 .amx-toolbar 里(展开态经 BoardToolbar 的 trailing 槽),条的皮对两态一视同仁
+  const tail = (
+    <>
+      <span className="amx-toolbar-sep" aria-hidden />
+      <button
+        type="button"
+        className="amx-tool"
+        data-more=""
+        data-on={(!open && hiddenOn) || undefined}
+        title={more}
+        aria-label={more}
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        <Ellipsis size={17} />
+      </button>
+    </>
+  )
+  if (open) return <BoardToolbar api={api} ui={ui} refs={refs} trailing={tail} />
+  return (
+    <div className="amx-toolbar" data-embed="">
+      {EMBED_TOOLS.map((id) => {
+        const Icon = iconOf(id, g)
+        const on = isActive(id, ui, pen)
+        const i = layout.mid.indexOf(id)
+        // 键位照完整布局的中段:悬停提示写出来,角标不画(精简条里的数字不连续,画出来反倒误导)
+        const digit = i >= 0 ? digitFor(i) : null
+        const label = t(LABEL_KEYS[id])
+        return (
+          <button
+            key={id}
+            type="button"
+            data-tool={id}
+            data-on={on || undefined}
+            className="amx-tool"
+            title={digit ? `${label} — ${digit}` : label}
+            aria-label={label}
+            aria-pressed={on}
+            onClick={() => activateTool(id, api, refs)}
+          >
+            <Icon size={17} />
+          </button>
+        )
+      })}
+      {tail}
+    </div>
+  )
+}

@@ -18,4 +18,9 @@ export interface CanvasProps {
   viewMode?: boolean
   /** Desk 磁贴的只读缩略:引擎界面全收(CSS 按 data-preview),尺寸 / 内容一变就重新适配全图。 */
   preview?: boolean
+  /** 外壳。缺省 'full' = 整页白板的全套界面。'embed' = 笔记里白板卡片的原地编辑:宿主 div 打 `data-chrome="embed"`,
+   *  工具岛只出精简六颗 + 「⋯」(点开换成完整三段布局),收掉主菜单、提示行、缩放岛、视图岛(含全屏)、
+   *  右侧素材库触发钮,只留左下撤销 / 重做;挂载那一刻按全部内容适配一次(同 preview 的算法与边距),
+   *  之后尺寸 / 内容再变都不重新适配,也不读 initialViewport。滚轮照引擎缺省。 */
+  chrome?: 'full' | 'embed'
 }

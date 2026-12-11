@@ -181,3 +181,23 @@
 /* 白板同一手势(blocks/excalidraw/rightPan.ts):引擎把光标写在交互画布的行内 style 上,只有 !important 压得住。 */
 .amx-boardhost[data-rpan],
 .amx-boardhost[data-rpan] * { cursor: grabbing !important; }
+
+/* ── 嵌入精简外壳(chrome="embed":笔记里白板卡片的原地编辑)──────────────────────────
+   精简工具岛见 EmbedToolbar.tsx;视图岛(含全屏)在 JSX 里就不渲染。这里收引擎自己的几块:
+   汉堡主菜单钮、工具岛下的提示行、左下缩放岛、右上素材库触发钮。左下撤销 / 重做留着。
+   ⚠️ 只收触发钮,不收 `.App-menu_top__left` 整列:紧凑档的属性面板也住在那一列里。 */
+.amx-boardhost[data-chrome='embed'] .excalidraw .main-menu-trigger,
+.amx-boardhost[data-chrome='embed'] .excalidraw .App-toolbar > .HintViewer,
+.amx-boardhost[data-chrome='embed'] .excalidraw .zoom-actions,
+.amx-boardhost[data-chrome='embed'] .excalidraw .sidebar-trigger__label-element { display: none; }
+/* 精简条的选中底自己画在按钮上:不跟着整条工具胶囊的选中底画法走(那边改成滑块时这里不至于没了选中态);「⋯」亮起同理 */
+.amx-boardhost[data-chrome='embed'] .excalidraw .amx-toolbar[data-embed] .amx-tool[data-on] { background: var(--color-primary-light); color: var(--color-primary); }
+/* 展开着时「⋯」带一层悬停底,看得出这一条是它点开的 */
+.amx-boardhost[data-chrome='embed'] .excalidraw .amx-tool[data-more][aria-expanded='true'] { background: var(--button-hover-bg, rgba(127, 127, 127, 0.12)); }
+/* 卡片窄过完整布局时(展开态约 510px 宽)工具条折行,「⋯」不会被挤出卡片外、收不回去。
+   --amx-embed-w = 宿主宽(ExcalidrawCanvas 量);104 = 两侧 16×2 + 左列 48(紧凑档属性栏那列)+ 列间 16 + 岛内边距 8。 */
+.amx-boardhost[data-chrome='embed'] .excalidraw .App-toolbar .amx-toolbar {
+  flex-wrap: wrap; justify-content: center; row-gap: 2px;
+  /* 宽度钉成 max-content 再封顶:只写 max-width 的话,折行后最小内容宽塌成一颗按钮,引擎那张网格会把中列分窄、整条竖成一列 */
+  width: max-content; max-width: calc(var(--amx-embed-w, 100vw) - 104px);
+}

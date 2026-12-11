@@ -99,7 +99,7 @@ export type ToolRefs = {
 
 /** 存**键**不存文案:模块作用域的文案字面量会在加载时冻住,切语言不更新(见 SHAPE_LABELS 注释)。
  *  真正的文案在渲染时用 `t(LABEL_KEYS[id])` 求。 */
-const LABEL_KEYS: Record<ToolId, string> = {
+export const LABEL_KEYS: Record<ToolId, string> = {
   lock: 'boardtoolbar.toolLock',
   hand: 'boardtoolbar.toolHand',
   selection: 'boardtoolbar.toolSelection',
@@ -150,7 +150,7 @@ function letterOf(id: ToolId, g: GroupState): string | null {
   return (TOOL_LETTERS as Record<string, string>)[member] ?? null
 }
 
-function iconOf(id: ToolId, g: GroupState): typeof Square {
+export function iconOf(id: ToolId, g: GroupState): typeof Square {
   switch (id) {
     case 'lock':
       return Lock
@@ -177,7 +177,7 @@ function iconOf(id: ToolId, g: GroupState): typeof Square {
   }
 }
 
-function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
+export function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
   const t = ui.tool
   switch (id) {
     case 'lock':
@@ -251,10 +251,13 @@ export default function BoardToolbar({
   api,
   ui,
   refs,
+  trailing,
 }: {
   api: ExcalidrawImperativeAPI | null
   ui: BoardUi
   refs: ToolRefs
+  /** 接在三段后面、同一条里的附加件(嵌入外壳的「⋯」,见 EmbedToolbar)。不属于任何段,不参与拖动排序。 */
+  trailing?: React.ReactNode
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const saved = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
@@ -388,6 +391,7 @@ export default function BoardToolbar({
           })}
         </div>
       ))}
+      {trailing}
     </div>
   )
 }
