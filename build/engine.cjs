@@ -146,8 +146,9 @@ const PAPER_PATCHES = [
  *    和 LayerUI 里拿到的 app 是同一个对象,画布用它在 WeakMap 里登记右栏容器。
  *  - LayerUI 画属性面板那一段(桌面那份,托盘档不动):宿主给了右栏容器(`globalThis.__forsionBoardProps(app)` 返回元素)
  *    就把完整面板 Sx 画进去(portal 留着引擎的 React 上下文),否则走原式。显隐门(`he`)不动。
+ *    岛照旧带原式的 `App-menu__left`:改字时文字编辑器按它认「点的是属性面板」,不交稿、改完把焦点还给文本框;版式在 shell.css 归零。
  *  钩子不答(undefined / null)就是引擎原样。规则同上,改了把 SHELL_PATCH 加一。 */
-const SHELL_PATCH = 1
+const SHELL_PATCH = 2
 const SHELL_PATCHES = [
   // App 构造 api 的唯一一处。executeAction(动作, 来源, 值):来源不是 "api" 时照样过「交互已禁用」的门(查看模式下不改)
   [
@@ -157,7 +158,7 @@ const SHELL_PATCHES = [
   // LayerUI:`E` = app,`e` = appState,`A` = actionManager,`ao` = Island,`Sx` = 常规档完整面板
   [
     'J=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions",className:iA("selected-shape-actions zen-mode-transition"',
-    'J=()=>{let __fsP=globalThis.__forsionBoardProps?.(E);return __fsP?globalThis.ReactDOM.createPortal((0,MA.jsx)(ao,{className:"amx-props-island",padding:2,children:(0,MA.jsx)(Sx,{appState:e,elementsMap:E.scene.getNonDeletedElementsMap(),renderAction:A.renderAction,app:E})}),__fsP):__fsJ()},__fsJ=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions",className:iA("selected-shape-actions zen-mode-transition"',
+    'J=()=>{let __fsP=globalThis.__forsionBoardProps?.(E);return __fsP?globalThis.ReactDOM.createPortal((0,MA.jsx)(ao,{className:"App-menu__left amx-props-island",padding:2,children:(0,MA.jsx)(Sx,{appState:e,elementsMap:E.scene.getNonDeletedElementsMap(),renderAction:A.renderAction,app:E})}),__fsP):__fsJ()},__fsJ=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions",className:iA("selected-shape-actions zen-mode-transition"',
   ],
 ]
 function applyPatches(src, patches, what) {

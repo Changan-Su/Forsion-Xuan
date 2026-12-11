@@ -15,11 +15,17 @@
   position: relative; width: auto; height: auto; overflow: visible; background: none;
   padding: 8px 12px 16px;
 }
-/* 岛的投影 / 描边 / 限高交给右栏本身 */
+/* 岛的投影 / 描边 / 限高交给右栏本身。它带着原式的 App-menu__left(文字编辑器认这个类,见 build/engine.cjs),
+   那条类给的绝对定位 / 定宽 / 内滚在这里归零 */
 .excalidraw.amx-props-host .Island.amx-props-island {
+  position: static; overflow: visible;
   width: auto; max-height: none; padding: 0;
   border: 0; box-shadow: none; background: transparent;
 }
+.excalidraw.amx-props-host .Island.App-menu__left.amx-props-island {
+  --button-border: inherit; --button-bg: inherit; --button-hover-bg: inherit; /* 那条类(深色档另有一条)给的按钮无框底色也不要 */
+}
+.excalidraw.amx-props-host .amx-props-island .buttonList { padding: 0; }
 .excalidraw.amx-props-host .amx-props-slot:not(:empty) + .amx-props-empty { display: none; }
 .excalidraw.amx-props-host .amx-props-empty {
   margin: 24px 4px; text-align: center; color: var(--text-muted);
