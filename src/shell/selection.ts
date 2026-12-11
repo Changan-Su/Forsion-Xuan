@@ -101,6 +101,12 @@ export function busy(st: St, held = true): boolean {
   )
 }
 
+/** 引擎左侧属性面板里的弹层:取色器(S / G)与字体(⇧F),快捷键和命令面板都会开。它们锚在面板里的触发钮上 ——
+ *  面板被浮条藏着(display:none)时没有锚点、看不见。开着时让面板露出来(FloatBar 的 data-selbar)。
+ *  画布背景色在主菜单里,不算。 */
+const PANEL_POPUPS = set('elementStroke', 'elementBackground', 'fontFamily')
+export const panelPopupOpen = (st: St): boolean => typeof st.openPopup === 'string' && PANEL_POPUPS.has(st.openPopup)
+
 /** 有选区或在改字(浮条接手的时候)—— 不管此刻按没按着:拖动中左侧面板也别闪出来。 */
 export const hasSelection = (st: St): boolean =>
   !!st.editingTextElement || Object.values(st.selectedElementIds).some(Boolean)

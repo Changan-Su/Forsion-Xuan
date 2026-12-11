@@ -5,7 +5,8 @@
 .amx-boardhost[data-shell] .excalidraw .sidebar-trigger__label-element:has(.default-sidebar-trigger) { display: none; }
 
 /* 浮条接手:有选区 / 改字时藏画布内左侧的引擎属性面板(右栏那份不在这棵子树里)。
-   没给 onRequestProps 时,浮条「⋯」切 data-leftprops 让它露出来。画图工具激活、没有选区时照旧出(笔排 / 形状 / 线切换只在那里)。 */
+   没给 onRequestProps 时,浮条「⋯」切 data-leftprops 让它露出来。画图工具激活、没有选区时照旧出(笔排 / 形状 / 线切换只在那里)。
+   引擎的取色 / 字体弹层(S / G / ⇧F)开着时 FloatBar 不打 data-selbar:弹层锚在这块面板里,藏着就没有锚点。 */
 .amx-boardhost[data-selbar]:not([data-leftprops]) .excalidraw .selected-shape-actions-container { display: none; }
 
 /* ── 右栏属性:引擎完整面板 portal 进宿主右栏 ──

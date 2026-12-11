@@ -14,7 +14,7 @@ import { getCommonBounds } from '../forkRuntime'
 import { darkFilter, rgbHex, type Rgb } from '../signal'
 import { shellEngine } from './engine'
 import { pointerHeld, subscribePointerHeld } from './pointerHeld'
-import { busy, FONT_SIZES, FONTS, hasSelection, sameModel, sceneToLocal, selectionModel, WIDTH_KEYS, type BoundsOf, type El, type SelModel, type St, type WidthKey } from './selection'
+import { busy, FONT_SIZES, FONTS, hasSelection, panelPopupOpen, sameModel, sceneToLocal, selectionModel, WIDTH_KEYS, type BoundsOf, type El, type SelModel, type St, type WidthKey } from './selection'
 
 registerMessages({
   'floatbar.label': { zh: '选区属性', en: 'Selection properties' },
@@ -120,7 +120,9 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
     const read = (): void => {
       const st = api.getAppState() as unknown as St & { scrollX: number; scrollY: number; zoom: { value: number } }
       const sel = hasSelection(st)
-      if (host.hasAttribute('data-selbar') !== sel) host.toggleAttribute('data-selbar', sel)
+      // 引擎的取色 / 字体弹层开着(S / G / ⇧F):左侧面板别藏,让它和弹层照原样出来(见 panelPopupOpen)
+      const selbar = sel && !panelPopupOpen(st)
+      if (host.hasAttribute('data-selbar') !== selbar) host.toggleAttribute('data-selbar', selbar)
       if (!sel) host.removeAttribute('data-leftprops') // 下一次选中时左侧面板照旧让给浮条
       // 浮条 portal 在 body 上,不随白板藏:白板挂在后台标签里(宽 0 / 已卸下)时当没有选区
       const shown = root.isConnected && root.offsetWidth > 0

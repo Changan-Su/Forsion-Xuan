@@ -30,7 +30,7 @@ function fakeWindow() {
 }
 
 test('the selection model shows only what every selected element supports', () => {
-  const { selectionModel, busy, hasSelection } = load('src/shell/selection.ts')
+  const { selectionModel, busy, hasSelection, panelPopupOpen } = load('src/shell/selection.ts')
   const box = els => [Math.min(...els.map(e => e.x)), Math.min(...els.map(e => e.y)), Math.max(...els.map(e => e.x + e.width)), Math.max(...els.map(e => e.y + e.height))]
   const rect = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 50, strokeColor: '#1e1e1e', backgroundColor: 'transparent', strokeWidth: 2, strokeStyle: 'solid' }
   const ellipse = { id: 'e', type: 'ellipse', x: 200, y: 0, width: 80, height: 80, strokeColor: '#1e1e1e', backgroundColor: '#a5d8ff', strokeWidth: 4, strokeStyle: 'solid' }
@@ -82,6 +82,10 @@ test('the selection model shows only what every selected element supports', () =
   // after a context menu the engine keeps cursorButton at 'down' though no pointer is held
   assert.equal(busy({ ...st(['r']), cursorButton: 'down' }, false), false)
   assert.equal(busy({ ...st(['r']), openMenu: 'canvas' }), true)
+  // S / G / ⇧F open pickers anchored in the left panel: the panel must show; the canvas background picker lives in the main menu
+  for (const p of ['elementStroke', 'elementBackground', 'fontFamily']) assert.equal(panelPopupOpen({ ...st(['r']), openPopup: p }), true, p)
+  assert.equal(panelPopupOpen({ ...st(['r']), openPopup: 'canvasBackground' }), false)
+  assert.equal(panelPopupOpen({ ...st(['r']), openPopup: null }), false)
 })
 
 test('the density setting page writes the shared key and reshapes open boards at once', () => {
