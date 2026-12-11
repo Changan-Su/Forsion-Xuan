@@ -141,6 +141,25 @@ const PAPER_PATCHES = [
     'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{r=globalThis.__forsionBoardPaper?.exportBackground?.(r,t,A,i)??r;',
   ],
 ]
+/** 宿主外壳补丁(外壳 B + D,逻辑在 src/shell/*):
+ *  - api 上挂 `__forsionShell`:按名字执行动作、流程图建节点、开始改字、插入元素、读素材库。`key` = App 实例,
+ *    和 LayerUI 里拿到的 app 是同一个对象,画布用它在 WeakMap 里登记右栏容器。
+ *  - LayerUI 画属性面板那一段(桌面那份,托盘档不动):宿主给了右栏容器(`globalThis.__forsionBoardProps(app)` 返回元素)
+ *    就把完整面板 Sx 画进去(portal 留着引擎的 React 上下文),否则走原式。显隐门(`he`)不动。
+ *  钩子不答(undefined / null)就是引擎原样。规则同上,改了把 SHELL_PATCH 加一。 */
+const SHELL_PATCH = 1
+const SHELL_PATCHES = [
+  // App 构造 api 的唯一一处。executeAction(动作, 来源, 值):来源不是 "api" 时照样过「交互已禁用」的门(查看模式下不改)
+  [
+    'onStateChange:this.onStateChange,onEvent:this.onEvent',
+    'onStateChange:this.onStateChange,onEvent:this.onEvent,__forsionShell:{key:this,run:(n,v)=>{let a=this.actionManager.actions[n];return a?(this.actionManager.executeAction(a,"ui",v),!0):!1},flow:e=>this.flowchart.handleKeyEvent(e),editText:o=>this.startTextEditing(o),insert:o=>this.addElementsFromPasteOrLibrary(o),library:()=>this.library.getLatestLibrary()}',
+  ],
+  // LayerUI:`E` = app,`e` = appState,`A` = actionManager,`ao` = Island,`Sx` = 常规档完整面板
+  [
+    'J=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions",className:iA("selected-shape-actions zen-mode-transition"',
+    'J=()=>{let __fsP=globalThis.__forsionBoardProps?.(E);return __fsP?globalThis.ReactDOM.createPortal((0,MA.jsx)(ao,{className:"amx-props-island",padding:2,children:(0,MA.jsx)(Sx,{appState:e,elementsMap:E.scene.getNonDeletedElementsMap(),renderAction:A.renderAction,app:E})}),__fsP):__fsJ()},__fsJ=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions",className:iA("selected-shape-actions zen-mode-transition"',
+  ],
+]
 function applyPatches(src, patches, what) {
   for (const [from, to] of patches) {
     const n = src.split(from).length - 1
@@ -151,9 +170,10 @@ function applyPatches(src, patches, what) {
 }
 function patchEngine(src) {
   src = applyPatches(applyPatches(applyPatches(src, PEN_PATCHES, '手写笔'), TEXT_PATCHES, '文案'), PAPER_PATCHES, '纸面底色')
-  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};globalThis.__forsionPaperPatch=${PAPER_PATCH};\n`
+  src = applyPatches(src, SHELL_PATCHES, '外壳')
+  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};globalThis.__forsionPaperPatch=${PAPER_PATCH};globalThis.__forsionShellPatch=${SHELL_PATCH};\n`
 }
-const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}+paper${PAPER_PATCH}`
+const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}+paper${PAPER_PATCH}+shell${SHELL_PATCH}`
 const nonEmpty = (p) => {
   try {
     return fs.statSync(p).size > 0
