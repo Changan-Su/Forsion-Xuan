@@ -524,10 +524,18 @@ class Editor {
     }
     if (LINEAR.has(c.type)) this.placeArrowLabel(containerId)
   }
-  /** Re-measure a free text element after its content / font changed (top-left stays). */
+  /** Re-measure a free text element after its content / font size changed (top-left stays). Text the user gave a fixed
+   *  width (autoResize false) keeps it and wraps inside it, as in the editor; an engine that cannot wrap falls back to
+   *  the unwrapped size. */
   remeasureText(id: string): void {
     const t = this.get(id)!
-    const m = this.engine.measure({ text: t.originalText ?? t.text ?? '', fontSize: t.fontSize ?? FONT_SIZE, fontFamily: t.fontFamily })
+    const spec = { text: t.originalText ?? t.text ?? '', fontSize: t.fontSize ?? FONT_SIZE, fontFamily: t.fontFamily }
+    const fixed = t.autoResize === false && typeof t.width === 'number' && t.width > 0 ? this.engine.wrap?.(spec, t.width) : null
+    if (fixed) {
+      Object.assign(this.mut(id), { text: fixed.text, height: fixed.height })
+      return
+    }
+    const m = this.engine.measure(spec)
     Object.assign(this.mut(id), { width: m.width, height: m.height, autoResize: true })
   }
   /** Shapes moved / resized: their connectors follow. */
@@ -706,7 +714,8 @@ class Editor {
       if (el.type === 'text') {
         if (style.fontSize !== undefined || style.textAlign !== undefined) {
           Object.assign(this.mut(id), { fontSize: style.fontSize ?? el.fontSize, textAlign: style.textAlign ?? el.textAlign })
-          this.remeasureText(id)
+          // Alignment alone changes neither the glyphs nor the size: re-measuring would drop a width the user set.
+          if (style.fontSize !== undefined) this.remeasureText(id)
         }
       } else {
         const t = this.boundTextOf(el)

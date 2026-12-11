@@ -122,6 +122,20 @@ async function main() {
     assertBumped(r2.scene, r3.scene, [check, r2.idMap.e1, r2.idMap.e2], 'delete')
     ok('deleted the decision: tombstone + label, connectors kept but unbound')
 
+    console.log('fixed-width text')
+    // The user narrowed the title to wrap (autoResize false): alignment keeps the width, new text wraps inside it.
+    const narrow = { ...r3.scene, elements: r3.scene.elements.map((e) => (e.id === note ? { ...e, autoResize: false, width: 120 } : e)) }
+    const r3a = await page.edit(narrow, { ops: [{ op: 'update', id: note, style: { textAlign: 'center' } }] })
+    assert.deepEqual(r3a.errors, [])
+    const aligned = new Map(r3a.scene.elements.map((e) => [e.id, e])).get(note)
+    assert.deepEqual([aligned.textAlign, aligned.autoResize, aligned.width], ['center', false, 120])
+    const r3b = await page.edit(narrow, { ops: [{ op: 'update', id: note, text: 'Sign-in flow for returning users' }] })
+    assert.deepEqual(r3b.errors, [])
+    const wrapped = new Map(r3b.scene.elements.map((e) => [e.id, e])).get(note)
+    assert.deepEqual([wrapped.autoResize, wrapped.width, wrapped.originalText], [false, 120, 'Sign-in flow for returning users'])
+    assert.ok(wrapped.text.includes('\n') && wrapped.height > 28 * 1.5, `wrapped by the engine (${JSON.stringify(wrapped.text)}, h ${wrapped.height})`)
+    ok(`fixed-width text: alignment kept width 120, new text wrapped into ${wrapped.text.split('\n').length} lines`)
+
     console.log('graph')
     const r4 = await page.edit(r3.scene, {
       graph: {

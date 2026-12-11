@@ -39,9 +39,27 @@ function fakeEngine() {
     })
     return { container: c, text: t }
   }
+  /** Greedy word wrap with the same metrics (the real engine uses the fork's wrapText). */
+  const wrap = ({ text, fontSize }, maxWidth) => {
+    const lines = []
+    for (const para of String(text).split('\n')) {
+      let line = ''
+      for (const word of para.split(' ')) {
+        const next = line ? `${line} ${word}` : word
+        if (line && measure({ text: next, fontSize }).width > maxWidth) {
+          lines.push(line)
+          line = word
+        } else line = next
+      }
+      lines.push(line)
+    }
+    const out = lines.join('\n')
+    return { text: out, ...measure({ text: out, fontSize }) }
+  }
   return {
     ensureFonts: async () => {},
     measure,
+    wrap,
     create(skel) {
       const el = base({ ...skel.props, id: skel.id, type: skel.type, x: skel.x, y: skel.y, width: skel.width ?? 100, height: skel.height ?? 100 })
       if (skel.type === 'text') {
@@ -195,6 +213,34 @@ test('update: label re-laid out and centred, move carries label and re-aims arro
   assert.equal(Math.round(arrowLabel.x + arrowLabel.width / 2), Math.round(ax))
   assert.equal(Math.round(arrowLabel.y + arrowLabel.height / 2), Math.round(ay))
   assert.ok(res.issues.some((i) => i.kind === 'overflow' && i.ids[0] === 'r1'), 'long label in a 100 px box overflows')
+})
+
+test('update: free text with a width the user set keeps it; alignment never re-measures, new text / size wraps inside it', async () => {
+  const free = (o = {}) => ({
+    id: 't', type: 'text', x: 10, y: 20, width: 120, height: 50, text: 'hello\nworld', originalText: 'hello world', rawText: 'hello world',
+    fontSize: 20, fontFamily: 5, lineHeight: 1.25, textAlign: 'left', verticalAlign: 'top', autoResize: false, containerId: null,
+    angle: 0, version: 3, versionNonce: 111, index: 'a0', isDeleted: false, groupIds: [], frameId: null, boundElements: null, ...o,
+  })
+  const aligned = byId((await edit({ elements: [free()] }, { ops: [{ op: 'update', id: 't', style: { textAlign: 'center' } }] })).scene).get('t')
+  assert.deepEqual(
+    { textAlign: aligned.textAlign, autoResize: aligned.autoResize, width: aligned.width, height: aligned.height, text: aligned.text },
+    { textAlign: 'center', autoResize: false, width: 120, height: 50, text: 'hello\nworld' },
+  )
+  const retext = byId((await edit({ elements: [free()] }, { ops: [{ op: 'update', id: 't', text: 'one two three four five six' }] })).scene).get('t')
+  assert.equal(retext.autoResize, false)
+  assert.equal(retext.width, 120)
+  assert.equal(retext.originalText, 'one two three four five six')
+  assert.ok(retext.text.includes('\n'), 'wrapped inside the fixed width')
+  assert.equal(retext.height, retext.text.split('\n').length * 25)
+  const bigger = byId((await edit({ elements: [free()] }, { ops: [{ op: 'update', id: 't', style: { fontSize: 40 } }] })).scene).get('t')
+  assert.deepEqual({ width: bigger.width, autoResize: bigger.autoResize, text: bigger.text }, { width: 120, autoResize: false, text: 'hello\nworld' })
+  assert.equal(bigger.height, 2 * 40 * 1.25)
+  // Auto-sized text still grows with its content; an engine without a wrapper falls back to that too.
+  const auto = byId((await edit({ elements: [free({ autoResize: true })] }, { ops: [{ op: 'update', id: 't', text: 'one two three four five six' }] })).scene).get('t')
+  assert.deepEqual({ autoResize: auto.autoResize, text: auto.text, width: Math.round(auto.width) }, { autoResize: true, text: 'one two three four five six', width: Math.round(27 * 0.55 * 20) })
+  const { wrap: _wrap, ...noWrap } = fakeEngine()
+  const plain = byId((await A.editScene(noWrap, { elements: [free()] }, { ops: [{ op: 'update', id: 't', text: 'one two three' }] })).scene).get('t')
+  assert.equal(plain.autoResize, true)
 })
 
 test('delete: tombstones incl. bound text, bindings cleaned on both sides', async () => {

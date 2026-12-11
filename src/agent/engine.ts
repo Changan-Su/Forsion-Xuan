@@ -9,6 +9,8 @@ import { ensureFonts } from './fonts'
 export interface AgentLib {
   convertToExcalidrawElements(skeleton: unknown[], opts?: { regenerateIds: boolean }): El[]
   measureText(text: string, font: string, lineHeight: number): { width: number; height: number }
+  /** The editor's line breaking for fixed-width text; optional so an older fork still loads. */
+  wrapText?(text: string, font: string, maxWidth: number): string
   getFontString(o: { fontFamily: number; fontSize: number }): string
   getLineHeight(fontFamily: number): number
   syncInvalidIndices(elements: El[]): El[]
@@ -61,6 +63,15 @@ export function createLibEngine(getLib: () => AgentLib = libOf): AgentEngine {
       const f = family(fontFamily)
       const m = lib().measureText(text.replace(/\r\n?/g, '\n'), lib().getFontString({ fontFamily: f, fontSize }), lib().getLineHeight(f))
       return { width: m.width, height: m.height }
+    },
+    wrap: ({ text, fontSize, fontFamily }, maxWidth) => {
+      const l = lib()
+      if (typeof l.wrapText !== 'function') return null
+      const f = family(fontFamily)
+      const font = l.getFontString({ fontFamily: f, fontSize })
+      const wrapped = l.wrapText(text.replace(/\r\n?/g, '\n'), font, maxWidth)
+      const m = l.measureText(wrapped, font, l.getLineHeight(f))
+      return { text: wrapped, width: m.width, height: m.height }
     },
     create(skel: ShapeSkeleton): El[] {
       const base: Record<string, unknown> = { ...skel.props, id: skel.id, type: skel.type, x: skel.x, y: skel.y }

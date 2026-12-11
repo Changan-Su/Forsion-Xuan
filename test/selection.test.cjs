@@ -83,3 +83,17 @@ test('rotation widens the box; text is trimmed and capped; blank text is dropped
   const blank = el({ id: 'B', type: 'text', text: '  \n ', originalText: '  \n ' })
   assert.deepEqual(boardSelectionRef([blank], sel('B')).elements, [{ id: 'B', type: 'text' }])
 })
+
+test('ids named like Object.prototype members count only with an own `true` entry', () => {
+  const ctor = el({ id: 'constructor', type: 'text', text: 'not selected', originalText: 'not selected' })
+  const proto = el({ id: '__proto__', type: 'text', x: 50, text: 'nor this', originalText: 'nor this' })
+  const box = el({ id: 'o', type: 'rectangle', x: 100 })
+  const s = [ctor, proto, box]
+  assert.equal(hasSelection(s, {}), false)
+  assert.equal(boardSelectionRef(s, {}), null)
+  assert.deepEqual(boardSelectionRef(s, sel('o')).elements, [{ id: 'o', type: 'rectangle' }])
+  // An inherited entry on a selection record with a prototype chain does not count either.
+  assert.equal(hasSelection(s, Object.create({ o: true })), false)
+  // A selection that really names them still works.
+  assert.deepEqual(boardSelectionRef(s, sel('constructor')).elements, [{ id: 'constructor', type: 'text', text: 'not selected' }])
+})

@@ -207,6 +207,9 @@ export interface AgentEngine {
   ensureFonts(texts: TextSpec[]): Promise<void>
   /** Single-line metrics are enough: the engine wraps bound text itself. */
   measure(spec: TextSpec): { width: number; height: number }
+  /** Free text with a fixed width (autoResize false): the text wrapped to `maxWidth` the way the editor wraps it, and its
+   *  metrics. null / absent = this engine cannot wrap; such text is then re-measured unwrapped. */
+  wrap?(spec: TextSpec, maxWidth: number): { text: string; width: number; height: number } | null
   /** Complete elements for one skeleton: [element] or [container, boundText]. Never mutates its input. */
   create(skel: ShapeSkeleton): El[]
   /** A fresh bound text for `container`, wrapped and centred; the container may come back taller to fit it.

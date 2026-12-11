@@ -81,9 +81,13 @@ function boxOf(el: SelectableElement): Box {
   return out
 }
 
+/** Element ids are arbitrary strings: `constructor` / `__proto__` are not selected just because every object inherits them. */
+const isSelected = (selectedIds: Readonly<Record<string, boolean | undefined>>, id: string): boolean =>
+  Object.hasOwn(selectedIds, id) && selectedIds[id] === true
+
 /** Whether any live element is selected (the menu's render-time check; the ref itself is built on click). */
 export function hasSelection(elements: readonly SelectableElement[], selectedIds: Readonly<Record<string, boolean | undefined>>): boolean {
-  return elements.some((e) => !e.isDeleted && !!selectedIds[e.id])
+  return elements.some((e) => !e.isDeleted && isSelected(selectedIds, e.id))
 }
 
 /** The selection as the host sees it, or null when nothing (live) is selected.
@@ -101,7 +105,7 @@ export function boardSelectionRef(
   for (const e of live) if (e.type === 'text' && e.containerId && !byContainer.has(e.containerId)) byContainer.set(e.containerId, e)
   const picked = new Set<string>()
   for (const e of live) {
-    if (!selectedIds[e.id]) continue
+    if (!isSelected(selectedIds, e.id)) continue
     const owner = e.type === 'text' && e.containerId ? byId.get(e.containerId) : undefined
     picked.add(owner ? owner.id : e.id)
   }
