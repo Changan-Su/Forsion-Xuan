@@ -51,6 +51,7 @@ function addNode(api: ExcalidrawImperativeAPI, engine: ShellEngine, dir: Dir): v
 function pressPlus(api: ExcalidrawImperativeAPI, root: HTMLElement, e: React.PointerEvent, from: { x: number; y: number }, onClick: () => void): void {
   const s = { x: e.clientX, y: e.clientY, id: e.pointerId, type: e.pointerType }
   let dragging = false
+  let fired = false
   let held = true
   const off = (): void => {
     window.removeEventListener('pointermove', move, true)
@@ -62,6 +63,8 @@ function pressPlus(api: ExcalidrawImperativeAPI, root: HTMLElement, e: React.Poi
     held = false
     off()
     if (!dragging && ev.type === 'pointerup') onClick()
+    // 拖过了阈值、箭头还没起笔就松开:把工具还回选择,别留在箭头上
+    else if (dragging && !fired) api.setActiveTool({ type: 'selection' })
   }
   const move = (ev: PointerEvent): void => {
     if (ev.pointerId !== s.id || dragging || Math.hypot(ev.clientX - s.x, ev.clientY - s.y) < DRAG_PX) return
@@ -77,6 +80,7 @@ function pressPlus(api: ExcalidrawImperativeAPI, root: HTMLElement, e: React.Poi
         if (tries++ < 30) requestAnimationFrame(fire)
         return
       }
+      fired = true
       canvas.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, composed: true,
         pointerId: s.id, pointerType: s.type, isPrimary: true, button: 0, buttons: 1, pressure: 0.5,

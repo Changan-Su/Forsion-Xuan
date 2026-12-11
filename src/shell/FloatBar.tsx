@@ -228,19 +228,21 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
   return createPortal(
     <>
       {bar}
-      {pop && <FloatPop pop={pop} model={model} dark={dark} bar={barEl.current} selTop={pos.top} popRef={popEl} run={run} close={() => setPop(null)} />}
+      {pop && <FloatPop pop={pop} model={model} dark={dark} bar={barEl.current} selTop={pos.top} at={`${pos.cx},${pos.top},${pos.bottom}`} popRef={popEl} run={run} close={() => setPop(null)} />}
     </>,
     document.body,
   )
 }
 
-function FloatPop({ pop, model, dark, bar, selTop, popRef, run, close }: {
+function FloatPop({ pop, model, dark, bar, selTop, at, popRef, run, close }: {
   pop: Pop
   model: SelModel
   dark: boolean
   bar: HTMLDivElement | null
   /** 选区上沿(视口 px):浮条在它上方时弹层也往上开,别盖住选区 */
   selTop: number
+  /** 浮条位置的指纹:平移缩放后浮条挪了,弹层跟着重新量锚点 */
+  at: string
   popRef: React.RefObject<HTMLDivElement | null>
   run: (name: string, value?: unknown) => void
   close: () => void
@@ -251,7 +253,7 @@ function FloatPop({ pop, model, dark, bar, selTop, popRef, run, close }: {
   useLayoutEffect(() => {
     const btn = bar?.querySelector<HTMLElement>(`[data-act="${pop}"]`)
     setA(btn ? btn.getBoundingClientRect() : null)
-  }, [bar, pop, model])
+  }, [bar, pop, model, at])
   if (!a || !OverlayAt) return null
   const barAbove = !!bar && bar.getBoundingClientRect().bottom <= selTop + 1
   const pick = (name: string, value: unknown) => (): void => {

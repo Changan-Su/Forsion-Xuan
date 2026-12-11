@@ -8,9 +8,6 @@
    没给 onRequestProps 时,浮条「⋯」切 data-leftprops 让它露出来。画图工具激活、没有选区时照旧出(笔排 / 形状 / 线切换只在那里)。 */
 .amx-boardhost[data-selbar]:not([data-leftprops]) .excalidraw .selected-shape-actions-container { display: none; }
 
-/* 主菜单挂在头行「⋯」下面(useBoardShell 每帧写 translate / max-height):内容长了自己滚 */
-.dropdown-menu.main-menu[data-amx-shell] { overflow-y: auto; }
-
 /* ── 右栏属性:引擎完整面板 portal 进宿主右栏 ──
    容器带 .excalidraw(吃引擎 CSS)+ .amx-board-portal(主题桥),深色加 theme--dark;反向 zoom 由 useBoardShell 写。
    引擎给 .excalidraw 的整块铺满 / 裁切 / 底色在这里不要:它只是一段内容。 */

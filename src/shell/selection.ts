@@ -139,8 +139,10 @@ function boundText(el: El, byId: ReadonlyMap<string, El>): El | null {
 }
 
 export function selectionModel(st: St, all: readonly El[], boundsOf: BoundsOf): SelModel | null {
-  const byId = new Map(all.map((e) => [e.id, e]))
   const editing = st.editingTextElement
+  const ids = Object.keys(st.selectedElementIds).filter((k) => st.selectedElementIds[k])
+  if (!editing && !ids.length) return null
+  const byId = new Map(all.map((e) => [e.id, e]))
   if (editing) {
     const live = byId.get(editing.id) ?? editing
     const box = (live.containerId && byId.get(live.containerId)) || live
@@ -156,8 +158,6 @@ export function selectionModel(st: St, all: readonly El[], boundsOf: BoundsOf): 
       plus: false,
     }
   }
-  const ids = Object.keys(st.selectedElementIds).filter((k) => st.selectedElementIds[k])
-  if (!ids.length) return null
   // 容器选中时它的字不在选区里;反过来字和容器都在选区里时只算容器
   const els = ids.map((id) => byId.get(id)).filter((e): e is El => !!e && !e.isDeleted && !(e.containerId && ids.includes(e.containerId)))
   if (!els.length) return null

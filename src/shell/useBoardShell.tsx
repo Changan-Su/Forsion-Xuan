@@ -41,8 +41,13 @@ export function placeMenu(menu: HTMLElement, anchor: HTMLElement): void {
   const dy = Math.round((top - wr.top) * k * 100) / 100
   const v = `${dx}px ${dy}px`
   if (menu.style.translate !== v) menu.style.translate = v
-  const maxH = `${Math.max(160, Math.floor((window.innerHeight - top - MENU_MARGIN) * k))}px`
+  // 放不下才限高、自己滚(一直开着 overflow 会把岛的投影裁掉)。scrollHeight 不受 max-height 影响,不会来回翻
+  const room = Math.floor((window.innerHeight - top - MENU_MARGIN) * k)
+  const tall = menu.scrollHeight > room
+  const maxH = tall ? `${Math.max(160, room)}px` : ''
   if (menu.style.maxHeight !== maxH) menu.style.maxHeight = maxH
+  const ov = tall ? 'auto' : ''
+  if (menu.style.overflowY !== ov) menu.style.overflowY = ov
   if (menu.style.transformOrigin !== 'top right') menu.style.transformOrigin = 'top right'
   menu.setAttribute('data-amx-shell', '')
 }
