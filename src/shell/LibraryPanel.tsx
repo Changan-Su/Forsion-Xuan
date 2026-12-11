@@ -57,9 +57,17 @@ function Thumb({ item, dark }: { item: LibraryItem; dark: boolean }): React.JSX.
   return <span className="amx-lib-thumb" ref={ref} aria-hidden="true" />
 }
 
-export default function LibraryPanel({ api, feed, dark }: { api: ExcalidrawImperativeAPI; feed: LibraryFeed; dark: boolean }): React.JSX.Element {
+export default function LibraryPanel({ api, feed, dark, view }: {
+  api: ExcalidrawImperativeAPI
+  feed: LibraryFeed
+  dark: boolean
+  /** 引擎此刻在查看模式(appState.viewModeEnabled,视图岛 / ⌥R 随时切):不能往画布里插 */
+  view: boolean
+}): React.JSX.Element {
   const { t } = useI18n()
   const engine = shellEngine(api)
+  // 渲染时的 view 可能落后一拍:真插入之前再问一次引擎
+  const viewing = (): boolean => !!api.getAppState().viewModeEnabled
   const items = useSyncExternalStore(feed.subscribe, feed.get, feed.get)
   // 第一次打开:画布还没报过素材库变化,读一次(之后跟 onLibraryChange)
   useEffect(() => {
@@ -80,12 +88,14 @@ export default function LibraryPanel({ api, feed, dark }: { api: ExcalidrawImper
                 className="amx-lib-item"
                 title={t('boardlib.insert')}
                 aria-label={t('boardlib.insert')}
-                draggable
+                disabled={view}
+                draggable={!view}
                 onDragStart={(e) => {
+                  if (viewing()) return void e.preventDefault()
                   e.dataTransfer.setData(LIBRARY_MIME, serializeLibraryAsJSON([item] as never))
                   e.dataTransfer.effectAllowed = 'copy'
                 }}
-                onClick={() => engine?.insert({ elements: item.elements, position: 'center', files: null })}
+                onClick={() => { if (!viewing()) engine?.insert({ elements: item.elements, position: 'center', files: null }) }}
               >
                 <Thumb item={item} dark={dark} />
               </button>

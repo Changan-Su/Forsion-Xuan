@@ -950,7 +950,7 @@ export default function ExcalidrawCanvas({
       {/* 右栏属性的空态:没选中、选择工具时引擎不画面板(显隐门不动),容器是空的 → 这句话(CSS 按 :empty 显隐) */}
       {propsRoot && createPortal(<p className="amx-props-empty">{t('excalicanvas.propsEmpty')}</p>, propsRoot)}
       {/* 右栏「素材库」标签:宿主给的挂载点,从画布这棵树 portal 进去(吃得到宿主的界面语言,见 useBoardShell) */}
-      {api && libs.map((l) => createPortal(<LibraryPanel api={api} feed={feed} dark={theme === 'dark'} />, l.el, l.key))}
+      {api && libs.map((l) => createPortal(<LibraryPanel api={api} feed={feed} dark={theme === 'dark'} view={ui.view} />, l.el, l.key))}
       {/* 选区浮条与四边「+」(外壳 B + D) */}
       {floatBar && api && root && hostRef.current && (
         <FloatBar

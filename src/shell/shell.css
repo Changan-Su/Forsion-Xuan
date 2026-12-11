@@ -76,8 +76,10 @@
   border: 1px solid var(--border); border-radius: var(--radius-md, 12px);
   background: var(--bg-card); color: inherit; cursor: grab;
 }
-.amx-lib-item:hover { background: var(--menu-hover); }
-.amx-lib-item:active { cursor: grabbing; }
+.amx-lib-item:not(:disabled):hover { background: var(--menu-hover); }
+.amx-lib-item:not(:disabled):active { cursor: grabbing; }
+/* 查看模式:不能插入,格子只看 */
+.amx-lib-item:disabled { cursor: default; opacity: 0.55; }
 .amx-lib-thumb { display: grid; place-items: center; width: 100%; height: 100%; pointer-events: none; }
 .amx-lib-thumb > svg { max-width: 100%; max-height: 100%; }
 .amx-lib-remove {
