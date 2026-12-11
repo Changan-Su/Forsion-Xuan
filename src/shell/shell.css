@@ -1,0 +1,113 @@
+/* ── 宿主外壳(方案 B + D)─────────────────────────────────────────────────────
+   data-shell:宿主画了头行与右栏,画布不再出自己的汉堡钮和素材库钮(菜单本身照旧,由头行「⋯」开)。
+   ⚠️ 用 display:none 不用 visibility:fitInsets 与安卓 fit() 都按高度过滤顶上那一排,visibility 会量错。
+   全屏(data-full)时白板盖住了宿主头行,两颗钮照旧出来,菜单 / 素材库在全屏里照引擎原位开(useBoardShell 那时不接管摆位)。 */
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .main-menu-trigger,
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .sidebar-trigger__label-element:has(.default-sidebar-trigger) { display: none; }
+
+/* 浮条接手:有选区 / 改字时藏画布内左侧的引擎属性面板(右栏那份不在这棵子树里)。
+   没给 onRequestProps 时,浮条「⋯」切 data-leftprops 让它露出来。画图工具激活、没有选区时照旧出(笔排 / 形状 / 线切换只在那里)。
+   引擎的取色 / 字体弹层(S / G / ⇧F)开着时 FloatBar 不打 data-selbar:弹层锚在这块面板里,藏着就没有锚点。 */
+.amx-boardhost[data-selbar]:not([data-leftprops]) .excalidraw .selected-shape-actions-container { display: none; }
+
+/* ── 右栏属性:引擎完整面板 portal 进宿主右栏 ──
+   容器带 .excalidraw(吃引擎 CSS)+ .amx-board-portal(主题桥),深色加 theme--dark;反向 zoom 由 useBoardShell 写。
+   引擎给 .excalidraw 的整块铺满 / 裁切 / 底色在这里不要:它只是一段内容。 */
+.excalidraw.amx-props-host {
+  position: relative; width: auto; height: auto; overflow: visible; background: none;
+  padding: 8px 12px 16px;
+}
+/* 岛的投影 / 描边 / 限高交给右栏本身。它带着原式的 App-menu__left(文字编辑器认这个类,见 build/engine.cjs),
+   那条类给的绝对定位 / 定宽 / 内滚在这里归零 */
+.excalidraw.amx-props-host .Island.amx-props-island {
+  position: static; overflow: visible;
+  width: auto; max-height: none; padding: 0;
+  border: 0; box-shadow: none; background: transparent;
+}
+.excalidraw.amx-props-host .Island.App-menu__left.amx-props-island {
+  --button-border: inherit; --button-bg: inherit; --button-hover-bg: inherit; /* 那条类(深色档另有一条)给的按钮无框底色也不要 */
+}
+.excalidraw.amx-props-host .amx-props-island .buttonList { padding: 0; }
+/* 滑杆(透明度)的轨道是引擎写的行内 linear-gradient(… var(--button-bg) …),没有回落值:上面把 --button-bg 放空之后
+   整条 background 失效,轨道看不见(按钮读的是带回落的 var(--button-bg, 岛底色),不受影响)。滑杆自己补回画布左侧那块的值。 */
+.excalidraw.amx-props-host .range-input { --button-bg: var(--color-surface-mid); }
+.excalidraw.amx-props-host.theme--dark .range-input { --button-bg: var(--color-surface-high); }
+.excalidraw.amx-props-host .amx-props-slot:not(:empty) + .amx-props-empty { display: none; }
+.excalidraw.amx-props-host .amx-props-empty {
+  margin: 24px 4px; text-align: center; color: var(--text-muted);
+  font-size: var(--ui-font-body, 13px); line-height: 1.5;
+}
+
+/* ── 选区浮条:宿主 SelectionBar 画条,这里只补图标动作的几何(宿主的 .selbar-act 是给图标 + 文字的) ── */
+.selbar.amx-floatbar .selbar-act { padding: 0 6px; min-width: 28px; color: var(--text-light); }
+.selbar.amx-floatbar .selbar-act:hover { color: var(--text); }
+
+/* 浮条的弹层:宿主 .ui-popover .ctx-menu 的外壳与行(进出场在宿主那张名单里),色板自排 */
+.ctx-menu.amx-floatpop { min-width: 128px; }
+.ctx-menu.amx-floatpop:is([data-pop='stroke'], [data-pop='fill'], [data-pop='color']) { min-width: 0; }
+.ctx-menu.amx-floatpop button[data-on]:not(.amx-swatch) { color: var(--text); background: var(--menu-hover); }
+.ctx-menu.amx-floatpop button > svg { color: var(--text-muted); }
+.amx-floatpop .amx-swatches { display: grid; grid-template-columns: repeat(5, 24px); gap: 6px; padding: 4px; }
+.ctx-menu.amx-floatpop .amx-swatch,
+.ctx-menu.amx-floatpop .amx-swatch:hover {
+  width: 24px; height: 24px; min-height: 24px; padding: 0;
+  border-radius: 50%; background: var(--c);
+  box-shadow: inset 0 0 0 1px var(--overlay-strong, rgba(127, 127, 127, 0.35));
+}
+.ctx-menu.amx-floatpop .amx-swatch:hover { scale: 1.08; }
+.ctx-menu.amx-floatpop .amx-swatch[data-on] { outline: 2px solid var(--signal-line, var(--accent-ink)); outline-offset: 2px; }
+
+/* ── 四边「+」:画布根里,按包围盒四边外侧摆(PlusHandles 写 left / top = 圆心) ── */
+.amx-boardhost .excalidraw .amx-plus {
+  position: absolute; z-index: 3;
+  width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0;
+  display: grid; place-items: center;
+  border: 1px solid var(--surface-edge, var(--default-border-color));
+  border-radius: 50%;
+  background: var(--island-bg-color);
+  color: var(--color-muted, currentColor);
+  box-shadow: var(--card-shadow, none);
+  cursor: pointer; touch-action: none;
+  transition: color var(--duration-fast, 120ms) ease, background-color var(--duration-fast, 120ms) ease;
+}
+.amx-boardhost .excalidraw .amx-plus:hover { color: var(--signal, var(--color-primary)); background: var(--color-primary-light); }
+.amx-boardhost .excalidraw .amx-plus:focus-visible { outline: 2px solid var(--signal-line, var(--color-primary)); outline-offset: 2px; }
+
+/* ── 素材库(右栏标签) ── */
+.amx-lib { padding: 10px 12px 16px; color: var(--text); font-size: var(--ui-font-body, 13px); }
+.amx-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.amx-lib-cell { position: relative; }
+.amx-lib-item {
+  display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-md, 12px);
+  background: var(--bg-card); color: inherit; cursor: grab;
+}
+.amx-lib-item:not(:disabled):hover { background: var(--menu-hover); }
+.amx-lib-item:not(:disabled):active { cursor: grabbing; }
+/* 查看模式:不能插入,格子只看 */
+.amx-lib-item:disabled { cursor: default; opacity: 0.55; }
+.amx-lib-thumb { display: grid; place-items: center; width: 100%; height: 100%; pointer-events: none; }
+.amx-lib-thumb > svg { max-width: 100%; max-height: 100%; }
+.amx-lib-remove {
+  position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; padding: 0;
+  display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted);
+  opacity: 0; cursor: pointer; transition: opacity var(--duration-fast, 120ms) ease;
+}
+.amx-lib-cell:hover .amx-lib-remove,
+.amx-lib-remove:focus-visible { opacity: 1; }
+.amx-lib-remove:hover { color: var(--danger, inherit); }
+.amx-lib-empty { margin: 24px 4px; text-align: center; color: var(--text-muted); line-height: 1.5; }
+.amx-lib-note { margin: 12px 0 0; color: var(--text-faint); font-size: var(--ui-font-meta, 12px); }
+@media (prefers-reduced-motion: reduce) {
+  .amx-boardhost .excalidraw .amx-plus, .amx-lib-remove { transition: none; }
+  .ctx-menu.amx-floatpop .amx-swatch:hover { scale: none; }
+}
+
+/* ⌥/(引擎 stats 动作)那块「属性 / 概况」:引擎写的是 position:fixed、贴视口右上(top 60px / right 3em)——
+   白板不铺满窗口时它会压到宿主右栏、标签栏或头行上。外壳态把它收回白板里,贴右边、落在头行下面。
+   包含块是顶栏右端的 .mobile-misc-tools-container(白板顶下约 80px):外壳态里面的素材库钮藏了,它只剩 1×2px,
+   引擎又给它 overflow:hidden(裁素材库钮的圆角用)—— 不放开,统计面板整块被裁掉、看不见(12-11 真窗口回归)。
+   全屏不在此列:素材库钮回来了(要那道裁切),白板铺满窗口,引擎原来的 fixed 位置就对。 */
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .mobile-misc-tools-container { overflow: visible; }
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .exc-stats { position: absolute; top: -12px; right: 8px; }

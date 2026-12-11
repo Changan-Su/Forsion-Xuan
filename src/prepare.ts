@@ -74,7 +74,8 @@ const host = {
   getMermaid: async () => null, // 没接 mermaid 转图
   loadFontFromFile: async () => null, // 本地字体库是 Obsidian 侧的东西
   activeExcalidrawView: null, // 引擎取不到就退回 document.body
-  attachInlineLinkSuggester: () => ({ destroy: () => {} }), // Obsidian 的 [[ 补全,这里不提供
+  // Obsidian 的 [[ 补全,这里不提供;链接编辑器卸载时调 close(),缺了会在关链接框时整块白板崩掉
+  attachInlineLinkSuggester: () => ({ close: () => {}, destroy: () => {} }),
   runAction: () => {}, // 引擎回调宿主命令(脚本库之类),我们没有
   getLabel: (key: string) => key, // 宿主侧文案表,原样回显 key(引擎自己的 i18n 不走这里)
 }
