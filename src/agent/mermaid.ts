@@ -28,16 +28,30 @@ export interface ParsedGraph {
   edges: ParsedEdge[]
 }
 
+interface Line {
+  n: number
+  t: string
+}
+type Parsed = { graph: ParsedGraph; errors: string[] }
+
+const clip = (s: string) => (s.length > 40 ? s.slice(0, 40) + '…' : s)
+
+/** Statements it cannot read are errors (naming the line), never silently dropped. */
 export function parseMermaid(src: string): { graph?: ParsedGraph; error?: string } {
-  const lines = src
+  const lines: Line[] = src
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((l) => l.replace(/%%.*$/, '').trim())
-    .filter(Boolean)
-  const head = lines[0] ?? ''
+    .map((l, i) => ({ n: i + 1, t: l.replace(/%%.*$/, '').trim() }))
+    .filter((l) => l.t)
+  const head = lines[0]?.t ?? ''
   const kind = /^(\w[\w-]*)/.exec(head)?.[1] ?? ''
-  if (kind === 'flowchart' || kind === 'graph') return { graph: parseFlowchart(head, lines.slice(1)) }
-  if (kind === 'stateDiagram' || kind === 'stateDiagram-v2') return { graph: parseState(lines.slice(1)) }
+  let parsed: Parsed | null = null
+  if (kind === 'flowchart' || kind === 'graph') parsed = parseFlowchart(head, lines.slice(1))
+  else if (kind === 'stateDiagram' || kind === 'stateDiagram-v2') parsed = parseState(lines.slice(1))
+  if (parsed) {
+    if (parsed.errors.length) return { error: parsed.errors.slice(0, 3).join('; ') + (parsed.errors.length > 3 ? `; and ${parsed.errors.length - 3} more` : '') }
+    return { graph: parsed.graph }
+  }
   return {
     error: `mermaid "${kind || head.slice(0, 20)}" is not supported offline (flowchart / graph and stateDiagram are); draw it with "graph" (nodes + edges) or ops instead`,
   }
@@ -66,9 +80,10 @@ const SHAPES: Array<[string, string, ParsedNode['shape']]> = [
   ['>', ']', 'rectangle'],
 ]
 
-function parseFlowchart(head: string, body: string[]): ParsedGraph {
+function parseFlowchart(head: string, body: Line[]): Parsed {
   const d = /\b(TD|TB|LR|RL|BT)\b/.exec(head)?.[1] ?? 'TB'
   const g: ParsedGraph = { direction: d === 'LR' || d === 'RL' ? 'LR' : 'TB', nodes: [], edges: [] }
+  const errors: string[] = []
   const byId = new Map<string, ParsedNode>()
   const node = (id: string, label?: string, shape?: ParsedNode['shape']): string => {
     let n = byId.get(id)
@@ -143,7 +158,8 @@ function parseFlowchart(head: string, body: string[]): ParsedGraph {
     if (op.startsWith('=')) style.strokeWidth = 4
     return { edge: { label: label || undefined, kind: arrow ? 'arrow' : 'line', both: both && arrow, style: Object.keys(style).length ? style : undefined }, rest }
   }
-  for (const raw of body.flatMap((l) => l.split(';')).map((l) => l.trim()).filter(Boolean)) {
+  const statements = body.flatMap(({ n, t }) => t.split(';').map((raw) => ({ n, raw: raw.trim() })).filter((x) => x.raw))
+  for (const { n, raw } of statements) {
     if (/^(subgraph|end$|direction\b|classDef\b|class\b|click\b|linkStyle\b|accTitle|accDescr)/.test(raw)) continue
     const st = /^style\s+(\S+)\s+(.+)$/.exec(raw)
     if (st) {
@@ -161,7 +177,10 @@ function parseFlowchart(head: string, body: string[]): ParsedGraph {
       continue
     }
     let cur = readGroup(raw)
-    if (!cur) continue
+    if (!cur) {
+      errors.push(`line ${n}: cannot read "${clip(raw)}"`)
+      continue
+    }
     for (;;) {
       const e = readEdge(cur.rest)
       if (!e) break
@@ -170,12 +189,17 @@ function parseFlowchart(head: string, body: string[]): ParsedGraph {
       for (const from of cur.ids) for (const to of next.ids) g.edges.push({ from, to, ...e.edge })
       cur = next
     }
+    if (cur.rest.trim()) {
+      errors.push(`line ${n}: cannot read "${clip(cur.rest.trim())}" (node ids are letters, digits and _; edges are -->, ---, -.->, ==> with an optional |label|)`)
+    }
   }
-  return g
+  return { graph: g, errors }
 }
 
-function parseState(body: string[]): ParsedGraph {
+function parseState(body: Line[]): Parsed {
   const g: ParsedGraph = { direction: 'TB', nodes: [], edges: [] }
+  const errors: string[] = []
+  let inNote = false
   const byId = new Map<string, ParsedNode>()
   const node = (id: string, side: 'from' | 'to'): string => {
     if (id === '[*]') {
@@ -195,8 +219,30 @@ function parseState(body: string[]): ParsedGraph {
     }
     return id
   }
-  for (const raw of body) {
+  for (const { n, t: raw } of body) {
+    if (inNote) {
+      if (/^end\s+note$/.test(raw)) inNote = false
+      continue
+    }
+    if (/^note\b/.test(raw)) {
+      inNote = !raw.includes(':')
+      continue
+    }
     if (/^direction\s+(LR|RL)/.test(raw)) g.direction = 'LR'
+    if (/^(direction\b|classDef\b|class\b|hide\b|accTitle|accDescr|--$)/.test(raw)) continue
+    if (/^state\b.*\{\s*$/.test(raw) || raw === '}') {
+      errors.push(`line ${n}: composite states ("state X { … }") are not supported offline; flatten them`)
+      continue
+    }
+    const decl = /^state\s+([\p{L}\p{N}_]+)\s*(?:<<(\w+)>>)?$/u.exec(raw)
+    if (decl) {
+      const node0 = byId.get(node(decl[1], 'to'))!
+      if (decl[2] === 'choice') {
+        node0.shape = 'diamond'
+        node0.label = ''
+      }
+      continue
+    }
     const alias = /^state\s+"([^"]+)"\s+as\s+(\S+)/.exec(raw)
     if (alias) {
       byId.get(node(alias[2], 'to'))!.label = alias[1]
@@ -209,9 +255,11 @@ function parseState(body: string[]): ParsedGraph {
     }
     const desc = /^([\p{L}\p{N}_]+)\s*:\s*(.+)$/u.exec(raw)
     if (desc) {
-      const n = byId.get(node(desc[1], 'to'))!
-      n.label = n.label === desc[1] ? `${desc[1]}\n${unquote(desc[2])}` : `${n.label}\n${unquote(desc[2])}`
+      const s = byId.get(node(desc[1], 'to'))!
+      s.label = s.label === desc[1] ? `${desc[1]}\n${unquote(desc[2])}` : `${s.label}\n${unquote(desc[2])}`
+      continue
     }
+    errors.push(`line ${n}: cannot read "${clip(raw)}"`)
   }
-  return g
+  return { graph: g, errors }
 }

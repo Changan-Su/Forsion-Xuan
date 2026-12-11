@@ -747,13 +747,14 @@ class Editor {
       if (targets.has(id)) fail(`"${raw}" is listed twice`)
       targets.add(id)
     }
-    // A frame takes its children along (as in the editor); a container / connector its label.
-    for (const id of [...targets]) if (FRAMES.has(this.get(id)!.type)) for (const k of this.liveAll()) if (k.frameId === id) targets.add(k.id)
+    // A container / connector takes its label along. A deleted frame releases its contents (as in the editor:
+    // children stay on the board with frameId null) unless they are listed too.
     for (const id of [...targets]) {
       const t = this.boundTextOf(this.get(id)!)
       if (t) targets.add(t.id)
     }
     for (const id of targets) this.mut(id).isDeleted = true
+    for (const k of this.liveAll()) if (k.frameId && targets.has(k.frameId)) this.mut(k.id).frameId = null
     for (const id of targets) {
       const el = this.get(id)!
       if (LINEAR.has(el.type)) {

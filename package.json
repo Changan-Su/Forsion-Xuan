@@ -17,8 +17,7 @@
     "NOTICE",
     "licenses",
     "CHANGELOG.md",
-    "skills",
-    "build/agent-page.cjs"
+    "skills"
   ],
   "exports": {
     "./manifest.json": "./manifest.json",
@@ -32,8 +31,7 @@
       "default": "./lib/reconcile.js"
     },
     "./canvas": "./lib/canvasTypes.d.ts",
-    "./surface": "./lib/surfaceTypes.d.ts",
-    "./agent-page": "./build/agent-page.cjs"
+    "./surface": "./lib/surfaceTypes.d.ts"
   },
   "scripts": {
     "build": "node build/build.cjs",

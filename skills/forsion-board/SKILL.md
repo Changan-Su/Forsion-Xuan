@@ -46,7 +46,7 @@ compressed, and the Forsion app keeps open boards in sync. Use the four board to
 | Use | When |
 |---|---|
 | `graph` | A new diagram of boxes and arrows (flowchart, pipeline, architecture, dependency map, org chart). You give nodes + edges; the app lays them out (layered, `direction` `LR` default or `TB`) and sizes boxes to their labels. No coordinates. |
-| `mermaid` | You already think in Mermaid. Supported offline: `flowchart` / `graph` (TD, TB, LR, RL, BT; shapes `[ ]` `( )` `(( ))` `{ }` …; edges `-->` `---` `-.->` `==>` with `\|label\|` or `-- label -->`; `A & B --> C`; `style id fill:…,stroke:…`) and `stateDiagram` (`A --> B : event`, `[*]`, `state "Long name" as A`). Sequence, class, ER, gantt, pie and other types are refused: draw them with `graph` or `ops`. `subgraph` / `classDef` lines are ignored. |
+| `mermaid` | You already think in Mermaid. Supported offline: `flowchart` / `graph` (TD, TB, LR, RL, BT; shapes `[ ]` `( )` `(( ))` `{ }` …; edges `-->` `---` `-.->` `==>` with `\|label\|` or `-- label -->`; `A & B --> C`; `style id fill:…,stroke:…`) and `stateDiagram` (`A --> B : event`, `[*]`, `state "Long name" as A`, `<<choice>>`; no composite states). Sequence, class, ER, gantt, pie and other types are refused: draw them with `graph` or `ops`. `subgraph` / `classDef` lines are ignored; any other line it cannot read is an error naming the line (node ids: letters, digits, `_`). |
 | `ops` | Precise changes: add a few shapes next to existing ones, relabel, restyle, move, delete, connect existing shapes, frames, free text. |
 
 `graph` / `mermaid` and `ops` can go in one call: graph runs first and its node ids act as tempIds for the ops (e.g.
@@ -72,7 +72,7 @@ frame); without `at` it goes to the right of everything on the board.
 |---|---|---|
 | `add` | `type` (rectangle, ellipse, diamond, text, arrow, line, frame), `label` (text in a shape / on an arrow; a frame's name), `text` (for `type: text`), `tempId`, `id` (preferred), `x` `y` `width` `height`, `at`, `style`, `frame`, `from` `to` (arrow / line) | Shapes size themselves to their label when you omit width / height. `text` elements size themselves (set `style.fontSize`). |
 | `update` | `id`, `label` / `text`, `x` `y` `width` `height`, `style` | New label is re-measured and stays centred; the box grows taller if needed. `label: ""` removes a label. Moving a shape carries its label and connected arrows follow. |
-| `delete` | `ids` | A shape's label goes with it; a frame takes its contents. Arrows attached to a deleted shape stay but come loose: delete them too if they should go. |
+| `delete` | `ids` | A shape's label goes with it. Deleting a frame keeps its contents on the board, just no longer framed: list them too to remove them. Arrows attached to a deleted shape stay but come loose: delete them too if they should go. |
 | `connect` | `from`, `to`, `label`, `kind` (`arrow` default, `line` = no arrowheads), `style`, `tempId` | Bound to both shapes: they stay attached when shapes move. Routed around shapes in the way; a second connection between the same pair curves. |
 | `group` | `ids` (2+) | Groups move and select together. |
 | `move` | `ids`, `dx` `dy` or `at` | Labels, frame contents and connectors come along. |

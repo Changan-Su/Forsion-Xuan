@@ -394,3 +394,28 @@ test('malformed requests answer errors instead of throwing', async () => {
   const broken = await edit({ elements: [rect('r1', 0, 0)] }, { ops: [{ op: 'add', type: 'rectangle', label: 'x' }] })
   assert.deepEqual(broken.errors, [])
 })
+
+test('delete: a frame releases its contents (as the editor does)', async () => {
+  const first = await edit({ elements: [] }, {
+    ops: [{ op: 'add', type: 'frame', tempId: 'f', label: 'F' }, { op: 'add', type: 'rectangle', tempId: 'a', label: 'kept', frame: 'f' }],
+  })
+  const res = await edit(first.scene, { ops: [{ op: 'delete', ids: [first.idMap.f] }] })
+  assert.deepEqual(res.errors, [])
+  const m = byId(res.scene)
+  const a = m.get(first.idMap.a)
+  assert.equal(m.get(first.idMap.f).isDeleted, true)
+  assert.equal(a.isDeleted, false)
+  assert.equal(a.frameId, null)
+  assert.equal(m.get(a.boundElements[0].id).frameId, null, 'its label too')
+  assert.deepEqual(res.changed.deleted, [first.idMap.f])
+  assert.deepEqual(res.changed.updated, [first.idMap.a])
+})
+
+test('mermaid: statements it cannot read are errors naming the line', () => {
+  assert.match(A.parseMermaid('flowchart LR\n  A --> B\n  api-gateway --> db').error, /^line 3: cannot read "-gateway --> db"/)
+  assert.match(A.parseMermaid('graph TD\n  "quoted" --> B').error, /^line 2: cannot read/)
+  assert.match(A.parseMermaid('stateDiagram-v2\n  state Busy {\n  A --> B\n  }').error, /composite states/)
+  const ok = A.parseMermaid('stateDiagram-v2\n  state pick <<choice>>\n  note right of A\n    some text\n  end note\n  A --> pick\n  pick --> B : yes')
+  assert.equal(ok.error, undefined)
+  assert.equal(ok.graph.nodes.find((n) => n.id === 'pick').shape, 'diamond')
+})

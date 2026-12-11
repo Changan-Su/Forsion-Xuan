@@ -80,6 +80,11 @@ async function main() {
     }
     assert.deepEqual(r1.issues, [])
     ok('added 3 shapes with Chinese labels + a title, labels measured and centred, no layout issues')
+    // Checked before any render: edit() itself must have loaded the faces it measured with.
+    const fonts = (await page.fonts()).filter((f) => f.status === 'loaded').map((f) => f.family)
+    assert.ok(fonts.includes('Xiaolai'), `Xiaolai loaded by edit() (have ${[...new Set(fonts)].join(', ')})`)
+    assert.ok(fonts.includes('Excalifont'))
+    ok(`edit() loaded the fonts before measuring: ${[...new Set(fonts)].join(', ')}`)
 
     const before2 = JSON.stringify(r1.scene)
     const { login, check, home, note } = r1.idMap
@@ -171,19 +176,30 @@ async function main() {
     assert.equal(await page.render(r5.scene, { frame: 'nope' }), null)
     ok(`PNG ${img.width}×${img.height} (${Math.round(img.dataUrl.length / 1024)} KB) → ${file}`)
 
-    const fonts = (await page.fonts()).filter((f) => f.status === 'loaded').map((f) => f.family)
-    assert.ok(fonts.includes('Xiaolai'), `Xiaolai loaded (have ${[...new Set(fonts)].join(', ')})`)
-    assert.ok(fonts.includes('Excalifont'))
-    ok(`fonts loaded from assets: ${[...new Set(fonts)].join(', ')}`)
 
     console.log('board history')
     await page.mountCanvas(r1.scene)
     const live = (s) => s.elements.filter((e) => !e.isDeleted).map((e) => e.id).sort()
     await page.applyRemote(r2.scene, { agentTurn: 'run-1' })
-    assert.deepEqual(live(await page.canvasScene()), live(r2.scene), 'agent write shown live')
+    // The open board must hold exactly what was written (else it drifts from disk and saves a new revision).
+    const shown = byId(await page.canvasScene())
+    for (const e of r2.scene.elements) {
+      const c = shown.get(e.id)
+      assert.ok(c, `canvas has ${e.id}`)
+      assert.deepEqual([c.version, c.versionNonce, c.isDeleted], [e.version, e.versionNonce, e.isDeleted], `canvas keeps ${e.id} as written`)
+      if (e.type === 'arrow') {
+        assert.deepEqual(c.points, e.points, `canvas keeps ${e.id} points`)
+        assert.deepEqual([c.startBinding, c.endBinding], [e.startBinding, e.endBinding], `canvas keeps ${e.id} bindings`)
+      }
+    }
     await page.undo()
-    assert.deepEqual(live(await page.canvasScene()), live(r1.scene), 'Ctrl+Z reverts the agent write')
-    ok('agent write (agentTurn) is one undo step in the open board')
+    const undone = await page.canvasScene()
+    assert.deepEqual(live(undone), live(r1.scene), 'Ctrl+Z removes what the agent added')
+    const um = byId(undone)
+    const homeLabel = (m, s) => m.get(s.get(home).boundElements.find((b) => b.type === 'text').id)
+    assert.equal(um.get(home).backgroundColor, m1.get(home).backgroundColor, 'Ctrl+Z restores the fill')
+    assert.equal(homeLabel(um, um).text, homeLabel(m1, m1).text, 'Ctrl+Z restores the label')
+    ok('agent write (agentTurn) is shown exactly as written and is one undo step (adds, fill and label revert)')
     await page.mountCanvas(r1.scene)
     await page.applyRemote(r2.scene)
     await page.undo()

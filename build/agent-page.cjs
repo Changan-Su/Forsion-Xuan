@@ -2,7 +2,7 @@
  * Headless page running the packaged Xuan agent core (assets/renderer.js + the patched engine + offline fonts).
  * Backs `npm run smoke:agent` and the live-model board harness. Keep this API stable.
  *
- *   const { openAgentPage } = require('@forsion/xuan/build/agent-page.cjs')   // or a path to this file
+ *   const { openAgentPage } = require('<Forsion-Xuan checkout>/build/agent-page.cjs')   // by path; not in the npm package
  *   const page = await openAgentPage({ assetsDir, headless = true })
  *   await page.edit(scene, req)        → XuanAgentCore.edit result { scene, idMap, changed, issues, errors }
  *   await page.render(scene, opts)     → { dataUrl, width, height } | null   (XuanAgentCore.render)
