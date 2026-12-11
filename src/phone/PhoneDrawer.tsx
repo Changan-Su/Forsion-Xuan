@@ -54,6 +54,8 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
   const [model, setModel] = useState<SelModel | null>(null)
   /** 用户收起时的选区(ids);选区变了就不算 */
   const [collapsed, setCollapsed] = useState<string | null>(null)
+  const collapsedRef = useRef(collapsed)
+  collapsedRef.current = collapsed
   const [page, setPage] = useState<'quick' | 'full'>('quick')
   const modelRef = useRef(model)
   modelRef.current = model
@@ -71,8 +73,9 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
         ? selectionModel(st, api.getSceneElementsIncludingDeleted() as unknown as El[], getCommonBounds as unknown as BoundsOf)
         : null
       setModel((cur) => (sameModel(cur, m) ? cur : m))
-      // 选区空了:下一次选中(哪怕是同一个)照常升起
-      if (!hasSelection(st)) setCollapsed((c) => (c === null ? c : null))
+      // 选区空了,或换成了别的一组(引擎可能在同一次提交里直接从 A 换到 B,中间看不到空选区):收起作废,
+      // 下一次选中(哪怕又是 A)照常升起。拖动 / 弹层造成的暂时不出(m 为 null)不算换选区
+      if (!hasSelection(st) || (m && collapsedRef.current !== null && m.ids !== collapsedRef.current)) setCollapsed((c) => (c === null ? c : null))
     }
     read()
     const offChange = api.onChange(read)

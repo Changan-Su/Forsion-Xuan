@@ -21,8 +21,7 @@ import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
 import { PAPER_BACKGROUND } from './paper'
-import { runAfterMenuCloses, setPropsSlot, shellEngine } from './shell/engine'
-import { dotColor } from './shell/FloatBar'
+import { runAfterMenuCloses, shellEngine } from './shell/engine'
 import { useBoardShell } from './shell/useBoardShell'
 import LibraryPanel, { LibraryFeed } from './shell/LibraryPanel'
 import FloatBar from './shell/FloatBar'
@@ -87,11 +86,8 @@ registerMessages({
   'phoneboard.find': { zh: '查找', en: 'Find' },
   'phoneboard.library': { zh: '素材库', en: 'Library' },
   'phoneboard.canvas': { zh: '画布与纸张', en: 'Canvas and paper' },
-  'phoneboard.canvasBg': { zh: '画布', en: 'Canvas' },
 })
 
-/** 「画布与纸张」抽屉的画布底色:「跟纸面」+ 引擎的五支画布色(引擎 YD,同汉堡菜单里「画布背景」的快选)。 */
-const CANVAS_PICKS = [PAPER_BACKGROUND, '#ffffff', '#f8f9fa', '#f5faff', '#fffce8', '#fdf8f6'] as const
 const MENU_ICONS: Partial<Record<MenuId, BoardMenuItem['icon']>> = {
   export: ImageDown, 'copy-png': ClipboardCopy, find: Search, library: Library, grid: Grid3x3, snap: Magnet, view: Eye, canvas: Palette,
 }
@@ -418,8 +414,6 @@ export default function ExcalidrawCanvas({
   const [paperBg, setPaperBg] = useState(false)
   // 浮条要宿主的两件部件 + 引擎外壳补丁;缺一样就不出,选中后左侧引擎面板照旧出
   const floatBar = shellUi && !!OverlayAt && !!SelectionBar && !!shellEngine(api)
-  /** 画布底色此刻的值(「画布与纸张」抽屉的勾)。setState 同值不重渲。 */
-  const [bgColor, setBgColor] = useState('')
 
   // ── 方案手机 B ──
   /** 工具岛最后一格「⋯」开着(状态放画布:工具岛 portal 进引擎 DOM,引擎重挂时会卸载重建) */
@@ -453,16 +447,17 @@ export default function ExcalidrawCanvas({
   // 笔模式的设备偏好(phone/penMemory.ts):挂载时把记住的种回去(连 penDetected 一起,否则引擎碰到笔又替用户打开),之后跟着记
   useEffect(() => {
     if (!api || !phoneUi) return
-    const seed = penSeed(readPenPref())
-    if (seed) api.updateScene({ appState: seed as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
-  }, [api, phoneUi])
+    const pen = penSeed(readPenPref())
+    if (!pen) return
+    // 种了 penDetected,引擎第一次落笔时「笔触改成随压感(variable)」那一步就不走了:文件没存过笔触的,这里替它补上
+    const stored = (seed.data as ExcalidrawInitialDataState).appState?.currentItemStrokeVariability
+    api.updateScene({ appState: { ...pen, ...(stored ? {} : { currentItemStrokeVariability: 'variable' }) } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
+  }, [api, phoneUi]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!phoneUi) return
     const p = penPrefOf({ penMode: ui.pen, penDetected: ui.penDetected })
     if (p) writePenPref(p)
   }, [phoneUi, ui.pen, ui.penDetected])
-  // 卸载 / 离开手机档:选中抽屉「更多」页登记的容器撤掉(PhoneDrawer 自己卸载时也会撤,这里兜底)
-  useEffect(() => () => { const e = shellEngine(api); if (e && !shellUi) setPropsSlot(e.key, null) }, [api, phoneUi, shellUi])
   const penBox = phoneUi && ui.pen && !ui.view
 
   // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
@@ -921,7 +916,6 @@ export default function ExcalidrawCanvas({
           }
           syncRange(elements)
           setPaperBg(appState.viewBackgroundColor === PAPER_BACKGROUND)
-          setBgColor(appState.viewBackgroundColor)
           const v = clampView(appState)
           layout(v)
           if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
@@ -1013,6 +1007,30 @@ export default function ExcalidrawCanvas({
               <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
+        {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
+            (同汉堡菜单里那一项,能输色值、开调色板;查看模式下它自己不出)。「跟纸面」一项在它前面,查看模式下同样不给改。 */}
+        {shellKind === 'page' && root &&
+          createPortal(
+            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t('phoneboard.canvas')} testId="board-phone-canvas">
+              {!ui.view && (
+                <div className="amx-drawer-row">
+                  <button type="button" className="amx-drawer-chip" data-on={paperBg || undefined} aria-pressed={paperBg} data-board-paperbg
+                    onClick={() => {
+                      if (!api || api.getAppState().viewModeEnabled) return
+                      api.updateScene({ appState: { viewBackgroundColor: PAPER_BACKGROUND }, captureUpdate: CaptureUpdateAction.IMMEDIATELY })
+                    }}>
+                    <Layers size={16} />
+                    <span>{t('excalicanvas.paperBg')}</span>
+                  </button>
+                </div>
+              )}
+              <div className="amx-sheet-engine">
+                <MainMenu.DefaultItems.ChangeCanvasBackground />
+              </div>
+              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
+            </Sheet>,
+            root,
+          )}
         {!viewMode && !phone && !embed && (
           <Footer>
             <ViewIsland
@@ -1047,27 +1065,7 @@ export default function ExcalidrawCanvas({
         <PhoneDrawer api={api} root={root as HTMLElement} host={hostRef.current} dark={theme === 'dark'} onSlot={setDrawerSlot} />
       )}
       {penBox && api && root && <PenBox api={api} root={root as HTMLElement} ui={ui} refs={toolRefs} dark={theme === 'dark'} onPenOff={togglePen} />}
-      {shellKind === 'page' && root &&
-        createPortal(
-          <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t('phoneboard.canvas')} testId="board-phone-canvas">
-            <div className="amx-drawer-row">
-              <span className="amx-drawer-label">{t('phoneboard.canvasBg')}</span>
-              <div className="amx-drawer-swatches" role="radiogroup" aria-label={t('phoneboard.canvasBg')}>
-                {CANVAS_PICKS.map((c) => {
-                  const paper = c === PAPER_BACKGROUND
-                  const label = paper ? t('excalicanvas.paperBg') : c
-                  return (
-                    <button key={c} type="button" className="amx-swatch" role="radio" aria-checked={bgColor === c} data-on={bgColor === c || undefined} data-value={c}
-                      data-paper={paper || undefined} title={label} aria-label={label} style={paper ? undefined : ({ '--c': dotColor(c, theme === 'dark') } as React.CSSProperties)}
-                      onClick={() => api?.updateScene({ appState: { viewBackgroundColor: c }, captureUpdate: CaptureUpdateAction.IMMEDIATELY })} />
-                  )
-                })}
-              </div>
-            </div>
-            <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
-          </Sheet>,
-          root,
-        )}
+
       {toolbarAnchor && embed &&
         createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
       {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}

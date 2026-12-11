@@ -130,12 +130,16 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
 
     let propsRoot: HTMLElement | null = null
     const setPropsHost = (el: HTMLElement | null): void => {
+      const had = !!propsRoot
       propsRoot?.remove()
       propsRoot = null
       if (!engine) return
       if (!el) {
-        setPropsSlot(engine.key, null)
-        setProps(null)
+        // 只撤自己登记过的:手机抽屉「更多」页也往同一张表里登记(PhoneDrawer),'page' 外壳撤掉时(转横屏)别把它的删了
+        if (had) {
+          setPropsSlot(engine.key, null)
+          setProps(null)
+        }
         return
       }
       const root = document.createElement('div')

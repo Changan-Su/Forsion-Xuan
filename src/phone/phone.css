@@ -10,12 +10,13 @@
 /* 引擎写在行内(style flexDirection:row),只能 !important 盖 */
 .amx-boardhost[data-phone] .excalidraw .mobile-shape-actions { flex-direction: row-reverse !important; justify-content: flex-end; }
 /* 撤销 / 重做那一组成一颗小岛 */
-.amx-boardhost[data-phone] .excalidraw .mobile-shape-actions > div:last-child {
+.amx-boardhost[data-phone] .excalidraw .mobile-shape-actions > .amx-vsa-undo {
   pointer-events: auto; gap: 2px !important; padding: 2px; border-radius: var(--radius-md, 12px);
   background: var(--island-bg-color); box-shadow: var(--shadow-island);
 }
-/* 有选区时属性归抽屉(PhoneDrawer):引擎那一半藏起,只留撤销那组。画图工具激活、没有选区时照旧出(先调颜色再画) */
-.amx-boardhost[data-phone][data-sel] .excalidraw .mobile-shape-actions > div:first-child { visibility: hidden; }
+/* 有选区时属性归抽屉(PhoneDrawer):引擎那一半藏起,只留撤销那组。画图工具激活、没有选区时照旧出(先调颜色再画)。
+   两组按外壳补丁加的类名认(amx-vsa-props / amx-vsa-undo),不按子节点顺序:画布还往这张岛里插了笔排挂点 */
+.amx-boardhost[data-phone][data-sel] .excalidraw .mobile-shape-actions > .amx-vsa-props { visibility: hidden; }
 
 /* 8 格工具岛 */
 /* 岛按底栏宽铺满(引擎给 .App-toolbar 定了宽),八格均分,不同屏宽(390 / 402 / 430)都不在一侧留空 */
@@ -72,7 +73,10 @@
   width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
   background: var(--c); box-shadow: inset 0 0 0 1px var(--overlay-strong, rgba(127, 127, 127, 0.35));
 }
-.amx-boardhost .excalidraw .amx-sheet .amx-swatch[data-paper] { background: var(--bg, #f8f7f6); }
+/* 「画布与纸张」里引擎自己的画布背景取色器(ChangeCanvasBackground):它的缩进是给菜单写的,这里贴齐抽屉 */
+.amx-boardhost .excalidraw .amx-sheet-engine > div { margin-top: 4px !important; }
+.amx-boardhost .excalidraw .amx-sheet-engine > div > div:first-child { margin-left: 0 !important; color: var(--color-muted, var(--text-muted)); font-size: var(--ui-font-meta, 12px) !important; }
+.amx-boardhost .excalidraw .amx-sheet-engine > div > div:last-child { padding: 0 !important; }
 .amx-boardhost .excalidraw .amx-sheet .amx-swatch[data-on],
 .amx-boardhost .excalidraw .amx-penbox .amx-swatch[data-on] { outline: 2px solid var(--signal-line, var(--color-primary)); outline-offset: 2px; }
 .amx-boardhost .excalidraw .amx-drawer-chips { display: flex; gap: 8px; }

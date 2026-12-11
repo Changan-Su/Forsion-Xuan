@@ -150,8 +150,10 @@ const PAPER_PATCHES = [
  *  - 手机档(formFactor phone)的 LayerUI 是另一个组件(底栏 `App-bottom-bar` 里一排 VsA = mobile-shape-actions),
  *    桌面那段不在这里跑。同一个钩子在 VsA 那唯一的调用点前再问一次:手机选中抽屉的「更多」页登记了容器,
  *    就把同一块完整面板 Sx 画进去(src/phone/PhoneDrawer.tsx);底栏那排 VsA 照旧(撤销 / 重做 / 收尾 finalize 都在它里面)。
+ *    VsA 的两组各加一个稳定类名(属性组 amx-vsa-props、撤销组 amx-vsa-undo,phone.css 认它们,不靠子节点顺序 ——
+ *    画布还会往这张岛里插笔排挂点);完整面板在抽屉里时属性组不渲染:两边的取色控件读同一个 openPopup,都挂着就一次开出两张弹层。
  *  钩子不答(undefined / null)就是引擎原样。规则同上,改了把 SHELL_PATCH 加一。 */
-const SHELL_PATCH = 3
+const SHELL_PATCH = 4
 const SHELL_PATCHES = [
   // App 构造 api 的唯一一处。executeAction(动作, 来源, 值):来源不是 "api" 时照样过「交互已禁用」的门(查看模式下不改)
   [
@@ -167,6 +169,15 @@ const SHELL_PATCHES = [
   [
     '(0,Yt.jsx)(VsA,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l,setAppState:o})',
     '(()=>{let __fsP=globalThis.__forsionBoardProps?.(l);return __fsP?globalThis.ReactDOM.createPortal((0,Yt.jsx)(ao,{className:"App-menu__left amx-props-island",padding:2,children:(0,Yt.jsx)(Sx,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l})}),__fsP):null})(),(0,Yt.jsx)(VsA,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l,setAppState:o})',
+  ],
+  // VsA 自己(`o` = app,`I` = 间距,`t` = renderAction,`dA` = 本模块的 jsx 运行时):属性组 / 撤销组
+  [
+    'children:[(0,dA.jsxs)("div",{style:{display:"flex",flexDirection:"row",gap:I,flex:1},children:[r.strokeColor',
+    'children:[globalThis.__forsionBoardProps?.(o)?null:(0,dA.jsxs)("div",{className:"amx-vsa-props",style:{display:"flex",flexDirection:"row",gap:I,flex:1},children:[r.strokeColor',
+  ],
+  [
+    '(0,dA.jsxs)("div",{style:{display:"flex",flexDirection:"row",gap:I},children:[(0,dA.jsx)("div",{className:"compact-action-item",children:t("undo")})',
+    '(0,dA.jsxs)("div",{className:"amx-vsa-undo",style:{display:"flex",flexDirection:"row",gap:I},children:[(0,dA.jsx)("div",{className:"compact-action-item",children:t("undo")})',
   ],
 ]
 function applyPatches(src, patches, what) {

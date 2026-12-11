@@ -20,7 +20,7 @@ test('the package contains the patched engine, styles and offline font files', (
   const engine = read('assets/excalidraw.js')
   assert.ok(engine.includes('globalThis.__forsionPenPatch=5;'))
   assert.ok(engine.includes('globalThis.__forsionTextPatch=1;'))
-  assert.ok(engine.includes('globalThis.__forsionShellPatch=3;'))
+  assert.ok(engine.includes('globalThis.__forsionShellPatch=4;'))
   assert.ok(read('assets/renderer.css').includes('.amx-'))
   assert.ok(read('assets/excalidraw.css').includes('.excalidraw'))
   assert.ok(fs.readdirSync(path.join(root, 'assets/fonts/Excalifont')).some(n => n.endsWith('.woff2')))
@@ -40,6 +40,8 @@ test('the shell patch lands exactly once at each hook', () => {
   assert.equal(count(engine, ',J=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions"'), 0)
   // 手机档底栏:VsA 唯一的调用点前问同一个钩子(手机选中抽屉的「更多」页),VsA 本身照旧还在
   assert.equal(count(engine, 'globalThis.__forsionBoardProps?.(l)'), 1)
+  assert.equal(count(engine, 'children:[globalThis.__forsionBoardProps?.(o)?null:(0,dA.jsxs)("div",{className:"amx-vsa-props"'), 1)
+  assert.equal(count(engine, '(0,dA.jsxs)("div",{className:"amx-vsa-undo"'), 1)
   assert.equal(count(engine, '(0,Yt.jsx)(VsA,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l,setAppState:o})'), 1)
-  assert.equal(read('assets/.version').endsWith('+shell3'), true)
+  assert.equal(read('assets/.version').endsWith('+shell4'), true)
 })
