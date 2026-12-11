@@ -12,6 +12,7 @@
  *    贴着两头用的调用方真出现了再把钳制挪到调用方的口径上。
  *  笔还是白板那七支(pens.ts),套笔用的是白板笔排的同一个函数。
  */
+import { setBoardSignalTheme } from './signal'
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { mountHostReact } from '@xuan/host'
@@ -55,6 +56,8 @@ function Board({ o, initial, uiz, bind, onElements, onDrift }: BoardProps) {
     el.addEventListener('wheel', wheel, { capture: true, passive: false })
     return () => el.removeEventListener('wheel', wheel, { capture: true })
   }, [o])
+  // 选框色的深浅档跟这块批注面走(signal.ts;引擎的高亮回调是全局的,取最近一块报上来的)
+  useEffect(() => setBoardSignalTheme(o.theme ?? hostTheme()), [o.theme])
   const tool = TOOLS.includes(o.tool as PluginBoardTool) ? o.tool! : 'freedraw'
   return (
     // 宽高就是 100%:百分比按包含块的实际大小算,不再吃自己的 zoom(实测 Chrome 144:写成 uiz×100% 会多盖 / 少盖出 (uiz−1) 那一圈)。

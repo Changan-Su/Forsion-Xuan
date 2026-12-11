@@ -17,6 +17,9 @@ import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
 import { Eye, Grid3x3, Keyboard, Magnet } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
+import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
+import { setBoardSignalTheme } from './signal'
+import { withPaperBackground } from './paper'
 import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
@@ -60,6 +63,10 @@ registerMessages({
   // 引擎那句(hints.canvasPanning)教的是鼠标中键 / 空格拖动;触屏上换这句(见 data-touch-hint)
   'excalicanvas.panHintTouch': { zh: '双指拖动或捏合，移动和缩放画布', en: 'Drag or pinch with two fingers to move and zoom' },
 })
+
+/** 提示行出过没有(本机)。hintShown = 本窗口已经出过 / 正在出,别的画布不再出。 */
+const HINT_KEY = 'amx.boardHintSeen'
+let hintShown = false
 
 /** 线距小于这个屏幕像素就不画:再密就是一片糊(excalidraw 自带网格同款下限)。 */
 const MIN_VISIBLE_PX = 4
@@ -159,6 +166,8 @@ function useBoardPortalRoots(zoom: string): void {
     // ⚠️ 引擎那个 hook 每次主题/形态变化都 `el.className = ""` 再重新加一遍类 —— 只打一次标记
     //    会被它抹掉(表现:切一次深浅色,弹层的皮就掉回引擎原样)。所以每个根还要单独盯 class。
     const watched = new Map<HTMLElement, MutationObserver>()
+    // 弹层退场替身(menuMotion.ts):Radix 弹层关掉时,它的定位包装层从这个根上被摘掉
+    const ghosts = new Map<HTMLElement, () => void>()
     const mark = (el: HTMLElement): void => {
       if (!el.classList.contains('amx-board-portal')) el.classList.add('amx-board-portal')
       if (el.style.zoom !== zoom) el.style.zoom = zoom
@@ -166,13 +175,16 @@ function useBoardPortalRoots(zoom: string): void {
     const tag = (n: Node): void => {
       if (!(n instanceof HTMLElement) || !n.classList.contains('excalidraw')) return
       if (n.closest('.amx-boardhost')) return // 画布本体,不是弹层
+      if (n.hasAttribute('data-amx-exit')) return // 退场替身(menuMotion.ts),播完自己删
       mark(n)
       if (watched.has(n)) return
       const ob = new MutationObserver(() => mark(n))
       ob.observe(n, { attributes: true, attributeFilter: ['class', 'style'] })
       watched.set(n, ob)
+      ghosts.set(n, ghostOnRemove(n, isRadixPopper))
     }
     for (const el of [...document.body.children]) tag(el)
+    const releaseBody = retainBodyGhosts()
     const mo = new MutationObserver((recs) => {
       for (const r of recs) {
         for (const n of r.addedNodes) tag(n)
@@ -180,6 +192,8 @@ function useBoardPortalRoots(zoom: string): void {
           if (n instanceof HTMLElement && watched.has(n)) {
             watched.get(n)?.disconnect()
             watched.delete(n)
+            ghosts.get(n)?.()
+            ghosts.delete(n)
           }
         }
       }
@@ -188,6 +202,8 @@ function useBoardPortalRoots(zoom: string): void {
     return () => {
       mo.disconnect()
       for (const ob of watched.values()) ob.disconnect()
+      for (const off of ghosts.values()) off()
+      releaseBody()
     }
   }, [zoom])
 }
@@ -225,7 +241,8 @@ export default function ExcalidrawCanvas({
   const uiMode = useSyncExternalStore(subscribeBoardUiMode, getBoardUiMode, getBoardUiMode)
   // 笔 / 合并按钮的「最近用过哪个成员」都归**画布**持有:工具栏与属性面板都是 portal 进引擎 DOM 的,
   // 引擎一重挂它们就卸载重建,ref 放在组件里必然归零(上一轮 Codex 抓到的就是这个 bug 类)。
-  const [seed] = useState(() => readToolSeed(initialTools, initialData))
+  // 没写底色的白板跟纸面(paper.ts);写了的原样
+  const [seed] = useState(() => readToolSeed(initialTools, withPaperBackground(initialData as ExcalidrawInitialDataState & { appState?: Record<string, unknown> | null })))
   const penState = useRef(newPenState(seed.pen, seed.parkedPen))
   const groupState = useRef(seed.group)
   const previousTools = useRef<Record<string, unknown> | null>(null)
@@ -335,6 +352,26 @@ export default function ExcalidrawCanvas({
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
 
+  // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)
+  useEffect(() => setBoardSignalTheme(theme), [theme])
+
+  /** 引擎的提示行只在第一次打开白板时出一次(12-11 方案 A):3 秒,淡出走 CSS(board.css),到点卸掉标记。
+   *  手机、Desk 磁贴、分享页不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
+  const [hint, setHint] = useState(false)
+  useEffect(() => {
+    if (!api || preview || viewMode || phone || hintShown) return
+    hintShown = true
+    try {
+      if (localStorage.getItem(HINT_KEY)) return
+      localStorage.setItem(HINT_KEY, '1')
+    } catch {
+      /* 存不下:本次会话内也只出这一次(hintShown) */
+    }
+    setHint(true)
+    const id = window.setTimeout(() => setHint(false), 3000)
+    return () => window.clearTimeout(id)
+  }, [api, preview, viewMode, phone])
+
   // 合并按钮记住「最近用过的成员」。键盘直接按 r/d/o/a/l 也算 —— 所以只能盯 appState,不能只在点击时记。
   useEffect(() => {
     if ((SHAPE_MEMBERS as readonly string[]).includes(ui.tool)) groupState.current.shape = ui.tool as ShapeMember
@@ -403,7 +440,10 @@ export default function ExcalidrawCanvas({
     el.insertBefore(node, el.firstChild)
     setLayerHost(node)
     setRoot(el)
+    // 右键菜单关掉时整块 .context-menu-popover 从画布根上被摘掉 → 原位留退场替身(menuMotion.ts)
+    const offGhosts = ghostOnRemove(el as HTMLElement, isContextMenu)
     return () => {
+      offGhosts()
       node.remove()
       setLayerHost(null)
       setRoot(null)
@@ -701,7 +741,7 @@ export default function ExcalidrawCanvas({
     // data-nc-caps:Android 原生外壳往这里写两颗顶部胶囊的宽(mobile/src/nativeChrome.ts),宽屏时白板顶上那一排要绕开它们(base.css)。
     // data-touch-hint:提示条此刻是「怎么平移画布」、而手上不是鼠标 → 换成触屏说法(amadeus-host.css)。
     <div
-      className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps=""
+      className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}

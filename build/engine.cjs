@@ -131,6 +131,16 @@ const TEXT_PATCHES = [
   ['L=(A,e,t)=>{if($0.code.startsWith(X0))', 'L=(A,e,t)=>{let __fl=globalThis.__forsionBoardText?.label(A,$0.code);if(__fl!==void 0)return __fl;if($0.code.startsWith(X0))'],
   ['var gA=A=>A.replace(', 'var gA=A=>globalThis.__forsionBoardText?.shortcut(A)??A.replace('],
 ]
+/** 纸面底色补丁(12-11 方案 A,逻辑在 src/paper.ts):引擎的导出 / 复制为 PNG / SVG 都进 eE,底色是「跟纸面」
+ *  (transparent)时换成导出那一刻的纸面色。钩子不答(undefined)就走引擎原值。规则同上,改了把 PAPER_PATCH 加一。 */
+const PAPER_PATCH = 1
+const PAPER_PATCHES = [
+  // eE(类型, 元素, appState, 文件, { exportBackground, exportPadding, viewBackgroundColor: r, … })
+  [
+    'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{',
+    'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{r=globalThis.__forsionBoardPaper?.exportBackground?.(r,t)??r;',
+  ],
+]
 function applyPatches(src, patches, what) {
   for (const [from, to] of patches) {
     const n = src.split(from).length - 1
@@ -140,10 +150,10 @@ function applyPatches(src, patches, what) {
   return src
 }
 function patchEngine(src) {
-  src = applyPatches(applyPatches(src, PEN_PATCHES, '手写笔'), TEXT_PATCHES, '文案')
-  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};\n`
+  src = applyPatches(applyPatches(applyPatches(src, PEN_PATCHES, '手写笔'), TEXT_PATCHES, '文案'), PAPER_PATCHES, '纸面底色')
+  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};globalThis.__forsionPaperPatch=${PAPER_PATCH};\n`
 }
-const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}`
+const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}+paper${PAPER_PATCH}`
 const nonEmpty = (p) => {
   try {
     return fs.statSync(p).size > 0

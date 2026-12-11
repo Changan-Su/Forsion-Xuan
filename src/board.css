@@ -8,6 +8,10 @@
    - .amx-matte 用 clip-path 的 evenodd 挖出纸张那块洞:洞被裁掉 → 不参与命中测试,事件穿到画布;
      洞外保留 → 事件被它吃掉 = 「越界不可画」(滚轮由 forwardWheel 转投,不至于连缩放都死)。 */
 .amx-boardhost { position: relative; height: 100%; }
+/* 画布底色「跟纸面」(paper.ts):文件里底色是 transparent 时画布不画底,透出的就是这里。别指望宿主外层有底 ——
+   台架、浮卡、分屏里白板背后经常一路透明到 body。写了颜色的白板画布自己会盖住这层。
+   Desk 磁贴(preview)不铺:透出磁贴自己的卡面。 */
+.amx-boardhost:not([data-preview]) .excalidraw { background-color: var(--bg, var(--default-bg-color)); }
 .amx-boardhost .excalidraw { --amx-grid-line: #d3d3d9; --amx-matte: #e9e9ee; }
 .amx-boardhost .excalidraw.theme--dark { --amx-grid-line: #3a3a44; --amx-matte: #0b0b0e; }
 .amx-grid {
@@ -45,6 +49,12 @@
   margin-top: 0.5rem;
   padding-right: 0;
 }
+/* 提示行只在第一次打开白板时出一次(12-11 方案 A):data-hint 由 ExcalidrawCanvas 给 3 秒,淡出复用全屏退出胶囊那条
+   amx-fullhint 关键帧;其余时候整行不出(选中后换的那些提示也不出)。手机不给 data-hint。
+   节点留着不删:引擎自己管它的内容,删了它会再挂回来。 */
+.amx-boardhost:not([data-hint]) .excalidraw .App-toolbar > .HintViewer { display: none; }
+.amx-boardhost[data-hint] .excalidraw .App-toolbar > .HintViewer { animation: amx-fullhint 3s ease forwards; }
+@media (prefers-reduced-motion: reduce) { .amx-boardhost[data-hint] .excalidraw .App-toolbar > .HintViewer { animation: none; } }
 /* 「怎么平移画布」那句教的是鼠标中键 / 空格,触屏上换成双指的说法(data-touch-hint 由 ExcalidrawCanvas 按 appState + 最近一次
    按下的指针类型给;句子在 --amx-hint-pan 里,跟界面语言走)。引擎的句子是它自己 i18n 拼的,改不动,只能整句盖掉。 */
 .amx-boardhost[data-touch-hint] .excalidraw .App-toolbar > .HintViewer > * { display: none; }
@@ -58,8 +68,14 @@
 .amx-boardhost .excalidraw .App-toolbar > *:not(.amx-toolbar-slot):not(.HintViewer) { display: none; }
 .amx-boardhost .excalidraw .amx-toolbar-slot { display: contents; }
 
-.amx-boardhost .excalidraw .amx-toolbar { display: flex; align-items: center; gap: 1px; }
-.amx-boardhost .excalidraw .amx-toolbar-seg { display: flex; align-items: center; gap: 1px; min-width: 8px; }
+/* ⚠️ 宿主给笔记头行的 `.amx-toolbar`(amadeus-host.css:sticky + 6/10/2 padding + var(--bg) 实色底,genesis-glass 另铺
+   --gl-paper)同名漏到这条上 —— 就是 12-11 方案「现状 1」那块压在 16px 圆角岛上的方角平板。类名不改(宿主的
+   :not(.excalidraw *) 排除、仪器都认它),这里把那几项归零:底色交还给岛(--island-bg-color = --bg-card)。 */
+.amx-boardhost .excalidraw .amx-toolbar {
+  position: relative; top: auto; z-index: auto; justify-content: flex-start;
+  display: flex; align-items: center; gap: 2px; padding: 0; background: none;
+}
+.amx-boardhost .excalidraw .amx-toolbar-seg { display: flex; align-items: center; gap: 2px; min-width: 8px; }
 /* 分隔竖线 = 段界。画在段的**前面**(第二、三段各一条),所以是两条。 */
 .amx-boardhost .excalidraw .amx-toolbar-sep {
   width: 1px; align-self: stretch; margin: 4px 5px;
@@ -67,31 +83,57 @@
   background: var(--color-border-outline, rgba(127, 127, 127, 0.35));
 }
 .amx-boardhost .excalidraw .amx-tool {
-  position: relative; display: flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--border-radius-lg, var(--radius-lg));
+  position: relative; z-index: 1; display: flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-md, 12px);
   background: transparent; color: var(--color-on-surface, inherit); cursor: pointer;
   touch-action: none; /* 指针拖拽排序:不让浏览器把移动当成滚动手势抢走 */
   -webkit-user-select: none; user-select: none;
 }
 .amx-boardhost .excalidraw .amx-tool:hover { background: var(--button-hover-bg, rgba(127, 127, 127, 0.12)); }
-.amx-boardhost .excalidraw .amx-tool[data-on] { background: var(--color-primary-light); color: var(--color-primary); }
+.amx-boardhost .excalidraw .amx-tool[data-on] { color: var(--color-primary); }
+/* 锁是开关,选中底画在自己身上;工具的选中底是下面那块滑块 */
+.amx-boardhost .excalidraw .amx-tool[data-tool='lock'][data-on] { background: var(--color-primary-light); }
+/* 选中底滑块(BoardToolbar useToolThumb):照侧栏分段胶囊 .t2s-vaultseg-thumb —— 左右两条边各走 --seg-edge-duration,
+   往哪边走,后沿就晚 --seg-edge-lag 出发:先拉长再收回,不过冲。left / right 由组件按按钮量好写在行内。 */
+.amx-boardhost .excalidraw .amx-tool-thumb {
+  position: absolute; top: 0; bottom: 0; z-index: 0; pointer-events: none;
+  border-radius: var(--radius-md, 12px);
+  background: var(--color-primary-light);
+  transition:
+    left var(--seg-edge-duration, 280ms) var(--ease-surface, cubic-bezier(0.22, 1, 0.36, 1)),
+    right var(--seg-edge-duration, 280ms) var(--ease-surface, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.amx-boardhost .excalidraw .amx-tool-thumb[data-dir='r'] { transition-delay: var(--seg-edge-lag, 80ms), 0s; }
+.amx-boardhost .excalidraw .amx-tool-thumb[data-dir='l'] { transition-delay: 0s, var(--seg-edge-lag, 80ms); }
+.amx-boardhost .excalidraw .amx-tool-thumb[data-snap],
+.amx-boardhost .excalidraw .amx-toolbar[data-dragging] .amx-tool-thumb { transition: none; }
+@media (prefers-reduced-motion: reduce) { .amx-boardhost .excalidraw .amx-tool-thumb { transition: none; } }
 .amx-boardhost .excalidraw .amx-tool[data-drag] { opacity: 0.55; }
 .amx-boardhost .excalidraw .amx-toolbar[data-dragging] .amx-tool { transition: none; }
-/* 数字键角标。中段才有 —— 拖动改顺序就是改快捷键,所以它必须画出来。 */
-.amx-boardhost .excalidraw .amx-tool-key {
-  position: absolute; right: 3px; bottom: 1px; font-size: var(--ui-font-caption, 11px); line-height: 1; opacity: 0.45; pointer-events: none;
-}
-/* 触屏设备上不标(接了键盘照样能按数字切工具,只是不画角标;悬停提示里仍写着键位)。 */
-@media (pointer: coarse) { .amx-boardhost .excalidraw .amx-tool-key { display: none; } }
+/* 数字角标 12-11 去掉了(方案 A):键位写进悬停提示「矩形 R · 2」,见 BoardToolbar。 */
 
 /* ── 禅模式(Option+Z)────────────────────────────────────────────────────────
-   ① 引擎在禅模式下只藏自己工具栏的键位角标,而这张岛里装的是我们的胶囊 → 整座岛连同数字角标一起淡出。
-      visibility 晚 0.5s 再翻:淡出播得完,藏好之后也点不到、Tab 不进去;退出时立刻可见再淡入。
+   ① 引擎在禅模式下只藏自己工具栏的键位角标,而这张岛里装的是我们的胶囊 → 整座岛退到上边外、一起淡出
+      (12-11 方案 A:上下岛各自退到边外,--collapse-duration 200ms + --ease-drawer;底部那条见下面 ③)。
+      位移用独立的 translate 属性,不碰 transform。visibility 晚一拍再翻:退场播得完,藏好之后也点不到、
+      Tab 不进去;退出时立刻可见再滑回来。
    ② 「退出禅模式」引擎给的是 `[dir=ltr] … { right: 1rem }`,本 App 的 <html> 不带 dir → 掉回静态位,
       正好压在左下缩放条的「100%」上。挪到底部正中、做成胶囊。footer 本身 absolute、宽 100%,
       所以 left:50% 就是画布正中。⚠️ 特异性要压过那条 0,4,0(引擎样式在我们后面 link,打平会输)。 */
-.amx-boardhost .excalidraw .App-toolbar { transition: opacity 0.5s, visibility 0s; }
-.amx-boardhost .excalidraw .App-toolbar.zen-mode { opacity: 0; visibility: hidden; transition: opacity 0.5s, visibility 0s linear 0.5s; }
+.amx-boardhost .excalidraw .App-toolbar {
+  --amx-zen: var(--collapse-duration, 200ms) var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+  transition: translate var(--amx-zen), opacity var(--amx-zen), visibility 0s;
+}
+.amx-boardhost .excalidraw .App-toolbar.zen-mode {
+  translate: 0 calc(-100% - var(--editor-container-padding, 1rem) - 8px); opacity: 0; visibility: hidden;
+  transition: translate var(--amx-zen), opacity var(--amx-zen), visibility 0s linear var(--collapse-duration, 200ms);
+}
+/* ③ 底部三块(缩放 / 撤销 / 视图岛):引擎自己往下挪 92px、0.5s ease-in-out —— 换成同一档时长曲线,并一起淡出。 */
+.amx-boardhost .excalidraw .layer-ui__wrapper .zen-mode-transition {
+  transition: transform var(--collapse-duration, 200ms) var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity var(--collapse-duration, 200ms) var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.amx-boardhost .excalidraw .layer-ui__wrapper .zen-mode-transition.layer-ui__wrapper__footer-left--transition-bottom { opacity: 0; }
 .amx-boardhost .excalidraw .layer-ui__wrapper button.disable-zen-mode {
   left: 50%; right: auto; transform: translateX(-50%);
   padding: 10px 16px; border: 0; border-radius: var(--radius-pill, 999px);
