@@ -14,7 +14,7 @@
 import type { ExcalidrawProps } from '@excalidraw/excalidraw/types'
 import { registerMessages, translate } from '@xuan/host'
 import type { BoardSelectionRef } from './canvasTypes'
-import { boardSelectionRef, type SelectableElement } from './boardSelection'
+import { boardSelectionRef, hasSelection, type SelectableElement } from './boardSelection'
 
 registerMessages({
   'boardagent.send': { zh: '发给 Tangu', en: 'Send to Tangu' },
@@ -24,11 +24,17 @@ registerMessages({
 export function agentContextMenu(send: ((ref: BoardSelectionRef) => void) | undefined): ExcalidrawProps['onContextMenu'] {
   if (!send) return undefined
   return (elements, appState, onClose) => {
-    const ref = boardSelectionRef(elements as unknown as readonly SelectableElement[], appState.selectedElementIds)
-    if (!ref) return null
+    const els = elements as unknown as readonly SelectableElement[]
+    const ids = appState.selectedElementIds
+    if (!hasSelection(els, ids)) return null
+    // Built on click, not on every menu render: the menu is static while open, so this is the same selection.
+    const pick = (): void => {
+      const ref = boardSelectionRef(els, ids)
+      if (ref) send(ref)
+    }
     return (
       <>
-        <li data-testid="sendToAgent" onClick={() => onClose(() => send(ref))}>
+        <li data-testid="sendToAgent" onClick={() => onClose(pick)}>
           <button type="button" className="context-menu-item">
             <div className="context-menu-item__label">{translate('boardagent.send')}</div>
             <kbd className="context-menu-item__shortcut" />

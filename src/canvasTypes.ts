@@ -47,7 +47,8 @@ export interface BoardSelectionRef {
   /** Selected elements in scene (z) order. A container's / arrow's label is folded into it (the bound text element is
    *  not listed on its own); a frame's children are not expanded (read them with board_read `frame`). */
   elements: BoardSelectionElement[]
-  /** Axis-aligned box around the selection (labels and rotation included), board coordinates, rounded. */
+  /** Axis-aligned box around the selection (shape labels and rotation included), board coordinates, rounded outward.
+   *  Width or height is 0 for a purely horizontal / vertical line. */
   bounds: { x: number; y: number; width: number; height: number }
 }
 

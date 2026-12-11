@@ -234,12 +234,26 @@ async function main() {
       await pw.waitForFunction((sel) => !document.querySelector(sel), LIVE, { timeout: 5000 })
     }
     const sent = () => pw.evaluate(() => window.__sentToAgent)
+    // A stand-in for the skin's exit ghost (not on this branch): first in DOM order, item included, so an unscoped
+    // query would hit it — the LIVE-scoped selectors below must not.
+    const plantGhost = async () => {
+      await pw.evaluate(() => {
+        const g = document.createElement('div')
+        g.className = 'context-menu-popover'
+        g.setAttribute('data-amx-exit', '')
+        g.style.display = 'none'
+        g.innerHTML = '<ul class="context-menu"><li data-testid="sendToAgent"><button type="button" class="context-menu-item"><div class="context-menu-item__label">ghost</div></button></li></ul>'
+        document.querySelector('.excalidraw').prepend(g)
+      })
+      assert.ok(await pw.evaluate(() => !!document.querySelector('.context-menu-popover [data-testid="sendToAgent"]')?.closest('[data-amx-exit]')), 'ghost planted ahead of the live menu')
+    }
     const clickItem = async (n) => {
       await pw.click(ITEM)
       await pw.waitForFunction((k) => window.__sentToAgent.length === k, n, { timeout: 5000 })
       await pw.waitForFunction((sel) => !document.querySelector(sel), LIVE, { timeout: 5000 })
     }
     await page.mountCanvas(r2.scene, { sendToAgent: true, viewport: VIEW })
+    await plantGhost()
     await openMenu(await at(login))
     assert.equal(await pw.evaluate((sel) => document.querySelector(sel + ' ul.context-menu > li')?.dataset.testid, LIVE), 'sendToAgent', 'item heads the live menu')
     assert.equal((await pw.textContent(ITEM)).trim(), 'Send to Tangu')
@@ -247,8 +261,11 @@ async function main() {
     const one = (await sent())[0]
     const lr = sm.get(login)
     assert.deepEqual(one.elements, [{ id: login, type: 'rectangle', text: '登录页面' }], 'single element: id, type, label')
-    assert.deepEqual(one.bounds, { x: Math.round(lr.x), y: Math.round(lr.y), width: Math.round(lr.x + lr.width) - Math.round(lr.x), height: Math.round(lr.y + lr.height) - Math.round(lr.y) })
-    ok('right-click a shape → "Send to Tangu" heads the menu → callback gets its id, type, label and box; menu closes')
+    const ll = sm.get(lr.boundElements.find((b) => b.type === 'text').id)
+    const bx = Math.floor(Math.min(lr.x, ll.x))
+    const by = Math.floor(Math.min(lr.y, ll.y))
+    assert.deepEqual(one.bounds, { x: bx, y: by, width: Math.ceil(Math.max(lr.x + lr.width, ll.x + ll.width)) - bx, height: Math.ceil(Math.max(lr.y + lr.height, ll.y + ll.height)) - by }, 'box = shape ∪ label, rounded outward')
+    ok('right-click a shape → "Send to Tangu" heads the live menu (exit ghost skipped) → callback gets its id, type, label and box; menu closes')
 
     // Shift-click adds the ellipse; right-click on an already selected shape keeps both.
     const hp = await at(home)
@@ -285,6 +302,7 @@ async function main() {
 
     // Host without onSendToAgent → never an item, even on a selected shape.
     await page.mountCanvas(r2.scene, { viewport: VIEW })
+    await plantGhost()
     await openMenu(await at(login))
     assert.ok(await pw.$(`${LIVE} [data-testid="copy"], ${LIVE} [data-testid="deleteSelectedElements"]`), 'element menu is open')
     assert.equal(await pw.$(ITEM), null, 'no item when the prop is absent')

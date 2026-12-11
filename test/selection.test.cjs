@@ -10,7 +10,7 @@ const esbuild = require('esbuild')
 const root = path.join(__dirname, '..')
 const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xuan-selection-')), 'selection.cjs')
 esbuild.buildSync({ entryPoints: [path.join(root, 'src/boardSelection.ts')], bundle: true, format: 'cjs', platform: 'node', target: 'es2022', outfile, logLevel: 'silent' })
-const { boardSelectionRef } = require(outfile)
+const { boardSelectionRef, hasSelection } = require(outfile)
 
 const el = (o) => ({ x: 0, y: 0, width: 10, height: 10, angle: 0, isDeleted: false, boundElements: null, ...o })
 const sel = (...ids) => Object.fromEntries(ids.map((id) => [id, true]))
@@ -27,6 +27,9 @@ const ink = el({ id: 'd', type: 'freedraw', x: 0, y: 400, width: 5, height: 5, p
 const scene = [frame, rect, rectLabel, arrow, arrowLabel, free, ink, bare]
 
 test('nothing (live) selected → null', () => {
+  assert.equal(hasSelection(scene, {}), false)
+  assert.equal(hasSelection([{ ...rect, isDeleted: true }], sel('r')), false)
+  assert.equal(hasSelection(scene, sel('d')), true)
   assert.equal(boardSelectionRef(scene, {}), null)
   assert.equal(boardSelectionRef(scene, { r: false }), null)
   assert.equal(boardSelectionRef([{ ...rect, isDeleted: true }], sel('r')), null)
@@ -40,10 +43,20 @@ test('a shape carries its label; a stray bound-text id folds into its container'
   assert.deepEqual(boardSelectionRef(scene, sel('r', 'rl')).elements, only.elements)
 })
 
-test('arrow label via containerId, box from points (and the label)', () => {
+test('arrow label via containerId, box from points (an arrow label never widens it)', () => {
   const r = boardSelectionRef(scene, sel('a'))
   assert.deepEqual(r.elements, [{ id: 'a', type: 'arrow', text: 'yes' }])
   assert.deepEqual(r.bounds, { x: 200, y: 160, width: 100, height: 40 })
+  const stale = { ...arrowLabel, x: 900, y: 900 }
+  assert.deepEqual(boardSelectionRef([arrow, stale], sel('a')).bounds, r.bounds)
+})
+
+test('an overflowing shape label widens the box; rounding is outward; a flat line has height 0', () => {
+  const box = el({ id: 'b', type: 'rectangle', x: 0.4, y: 0.6, width: 50, height: 20, boundElements: [{ id: 'bl', type: 'text' }] })
+  const wide = el({ id: 'bl', type: 'text', x: -20, y: 2, width: 90.2, height: 16, text: 'long label', containerId: 'b' })
+  assert.deepEqual(boardSelectionRef([box, wide], sel('b')).bounds, { x: -20, y: 0, width: 91, height: 21 })
+  const flat = el({ id: 'h', type: 'line', x: 10, y: 5, width: 100, height: 0, points: [[0, 0], [100, 0]] })
+  assert.deepEqual(boardSelectionRef([flat], sel('h')).bounds, { x: 10, y: 5, width: 100, height: 0 })
 })
 
 test('frames give their name (not their children); free text its unwrapped text; ink has no text', () => {

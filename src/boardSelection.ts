@@ -28,13 +28,14 @@ const clean = (s: unknown): string | undefined => {
   return t ? t.slice(0, TEXT_MAX) : undefined
 }
 
-/** The bound text element of a container / arrow: listed in its boundElements, else any text pointing back. */
-function labelOf(el: SelectableElement, byId: Map<string, SelectableElement>, all: readonly SelectableElement[]): SelectableElement | undefined {
+/** The bound text element of a container / arrow: listed in its boundElements, else a text pointing back (indexed once,
+ *  so select-all on an ink-heavy board stays linear). */
+function labelOf(el: SelectableElement, byId: Map<string, SelectableElement>, byContainer: Map<string, SelectableElement>): SelectableElement | undefined {
   for (const b of el.boundElements ?? []) {
     const t = b.type === 'text' ? byId.get(b.id) : undefined
     if (t && t.type === 'text') return t
   }
-  return all.find((t) => t.type === 'text' && t.containerId === el.id)
+  return byContainer.get(el.id)
 }
 
 function textOf(el: SelectableElement, label: SelectableElement | undefined): string | undefined {
@@ -80,6 +81,11 @@ function boxOf(el: SelectableElement): Box {
   return out
 }
 
+/** Whether any live element is selected (the menu's render-time check; the ref itself is built on click). */
+export function hasSelection(elements: readonly SelectableElement[], selectedIds: Readonly<Record<string, boolean | undefined>>): boolean {
+  return elements.some((e) => !e.isDeleted && !!selectedIds[e.id])
+}
+
 /** The selection as the host sees it, or null when nothing (live) is selected.
  *
  *  `elements` = the scene (deleted ones are skipped), `selectedIds` = appState.selectedElementIds.
@@ -91,6 +97,8 @@ export function boardSelectionRef(
 ): BoardSelectionRef | null {
   const live = elements.filter((e) => !e.isDeleted)
   const byId = new Map(live.map((e) => [e.id, e]))
+  const byContainer = new Map<string, SelectableElement>()
+  for (const e of live) if (e.type === 'text' && e.containerId && !byContainer.has(e.containerId)) byContainer.set(e.containerId, e)
   const picked = new Set<string>()
   for (const e of live) {
     if (!selectedIds[e.id]) continue
@@ -108,13 +116,16 @@ export function boardSelectionRef(
   }
   for (const e of live) {
     if (!picked.has(e.id)) continue
-    const label = e.type === 'text' || e.type === 'frame' || e.type === 'magicframe' ? undefined : labelOf(e, byId, live)
+    const label = e.type === 'text' || e.type === 'frame' || e.type === 'magicframe' ? undefined : labelOf(e, byId, byContainer)
     const text = textOf(e, label)
     out.push(text ? { id: e.id, type: e.type, text } : { id: e.id, type: e.type })
     grow(boxOf(e))
-    if (label) grow(boxOf(label))
+    // A shape's label can overflow it; an arrow's label is placed by the engine at render time (its stored x / y can
+    // lag), and sits on the arrow anyway — so only shape labels widen the box.
+    if (label && !e.points) grow(boxOf(label))
   }
-  const x = Math.round(box.minX)
-  const y = Math.round(box.minY)
-  return { elements: out, bounds: { x, y, width: Math.round(box.maxX) - x, height: Math.round(box.maxY) - y } }
+  // Rounded outward, so the box always covers the selection.
+  const x = Math.floor(box.minX)
+  const y = Math.floor(box.minY)
+  return { elements: out, bounds: { x, y, width: Math.ceil(box.maxX) - x, height: Math.ceil(box.maxY) - y } }
 }
