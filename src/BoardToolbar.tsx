@@ -5,11 +5,17 @@
  *
  *  三段 = 两条分隔竖线。**只有中段有数字快捷键**,按位置从左到右 1..9、第 10 个 0;
  *  拖动会改快捷键,这是用户明确要的语义。顺序存在 toolbarOrder.ts(全局,localStorage)。
+ *  键位不再画成按钮右下的数字角标(12-11 方案 A),写进悬停提示:「矩形 R · 2」= 名字 + 字母键 + 数字键。
+ *  按钮上的 `data-digit` / `aria-keyshortcuts` 是给仪器和读屏的稳定钩子。
+ *
+ *  选中底是一块滑块(.amx-tool-thumb),不画在按钮上:切工具时左右两条边各自滑过去、后沿晚出发
+ *  (照侧栏分段胶囊 .t2s-vaultseg-thumb 那套,--seg-edge-duration / --seg-edge-lag)。锁是开关不是工具,
+ *  它的选中底照旧画在自己身上,滑块只跟当前工具。
  *
  *  ⚠️ 数字键必须在 **window 捕获阶段**截下(见 ExcalidrawCanvas 的 useDigitKeys):引擎自己也绑了
  *     1..0,不 stopImmediatePropagation 就会两边都动,表现是「按 2 跳到别的工具」。
  */
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowRight,
   Circle,
@@ -38,6 +44,7 @@ import {
   type ToolbarLayout,
 } from './toolbarOrder'
 import { registerMessages, translate, useI18n } from '@xuan/host'
+import { TOOL_LETTERS } from './toolKeys'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import type { BoardUi } from './boardUi'
 
@@ -137,6 +144,12 @@ export function activateTool(id: ToolId, api: ExcalidrawImperativeAPI, refs: Too
   }
 }
 
+/** 这颗按钮此刻代表的字母键(合并按钮按当前成员;荧光笔没有字母键)。 */
+function letterOf(id: ToolId, g: GroupState): string | null {
+  const member = id === 'shape' ? g.shape : id === 'line' ? g.line : id
+  return (TOOL_LETTERS as Record<string, string>)[member] ?? null
+}
+
 function iconOf(id: ToolId, g: GroupState): typeof Square {
   switch (id) {
     case 'lock':
@@ -184,6 +197,56 @@ function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
 
 const SEGS: Segment[] = ['left', 'mid', 'right']
 
+/** 选中底滑块的落点。每次渲染后量一次当前工具那颗按钮(锁除外),只在位置真变了才写,
+ *  按两条边(left / right)定位 —— 别改成 width:三者同时有值时 right 被忽略,后沿就不动了。
+ *  - 第一次出现 / 引擎重挂了锚点(整条工具岛重建)/ 拖动排序中:不过渡,直接到位(data-snap)。
+ *  - 往右走写 data-dir=r(左沿晚出发),往左走写 l;CSS 那边按它挑哪条边延迟。
+ *  量 offsetLeft 而不是 getBoundingClientRect:后者带着宿主的界面缩放补偿,前者是本地 px。 */
+function useToolThumb(rootRef: React.RefObject<HTMLDivElement | null>, thumbRef: React.RefObject<HTMLSpanElement | null>, ready: boolean): void {
+  const last = useRef<{ l: number; r: number; w: number } | null>(null)
+  const place = (force = false): void => {
+    const root = rootRef.current
+    const thumb = thumbRef.current
+    if (!root || !thumb) return
+    const btn = root.querySelector<HTMLElement>('[data-tool][data-on]:not([data-tool="lock"])')
+    if (!btn) {
+      thumb.hidden = true
+      last.current = null
+      return
+    }
+    const w = root.clientWidth
+    const l = btn.offsetLeft
+    const r = w - (btn.offsetLeft + btn.offsetWidth)
+    const prev = last.current
+    if (!force && prev && prev.l === l && prev.r === r && !thumb.hidden) return
+    const snap = force || !prev || thumb.hidden || root.hasAttribute('data-dragging')
+    thumb.hidden = false
+    if (snap) thumb.setAttribute('data-snap', '')
+    else thumb.dataset.dir = l > prev.l ? 'r' : 'l'
+    thumb.style.left = `${l}px`
+    thumb.style.right = `${r}px`
+    last.current = { l, r, w }
+    // 到位之后再把过渡还回去:强制一次样式计算,下一次挪动才有动画
+    if (snap) {
+      void thumb.offsetWidth
+      thumb.removeAttribute('data-snap')
+    }
+  }
+  const placeRef = useRef(place)
+  placeRef.current = place
+  useLayoutEffect(() => place())
+  // 宽度变了(字体晚到、合并按钮换了图标)直接到位,不滑。observe 时那一次回调宽度没变,不动 —— 否则会打断正在滑的那一下。
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const ro = new ResizeObserver(() => {
+      if (last.current && last.current.w !== root.clientWidth) placeRef.current(true)
+    })
+    ro.observe(root)
+    return () => ro.disconnect()
+  }, [rootRef, ready])
+}
+
 export default function BoardToolbar({
   api,
   ui,
@@ -200,7 +263,9 @@ export default function BoardToolbar({
   const [drag, setDrag] = useState<{ id: ToolId; layout: ToolbarLayout } | null>(null)
   const start = useRef<{ x: number; y: number; id: ToolId; moved: boolean } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const thumbRef = useRef<HTMLSpanElement>(null)
   const layout = drag?.layout ?? saved
+  useToolThumb(rootRef, thumbRef, !!api)
 
   if (!api) return null
   const g = refs.group.current
@@ -281,6 +346,7 @@ export default function BoardToolbar({
 
   return (
     <div className="amx-toolbar" ref={rootRef} data-dragging={drag ? '' : undefined}>
+      <span className="amx-tool-thumb" ref={thumbRef} aria-hidden />
       {SEGS.map((seg, si) => (
         <div key={seg} className="amx-toolbar-seg" data-seg={seg}>
           {si > 0 && <span className="amx-toolbar-sep" aria-hidden />}
@@ -288,7 +354,11 @@ export default function BoardToolbar({
             const Icon = iconOf(id, g)
             const on = isActive(id, ui, pen)
             const digit = seg === 'mid' ? digitFor(i) : null
+            // 合并按钮提示写当前成员(「矩形 R · 2」),读屏名照旧是这颗按钮本身(「形状」)
             const label = t(LABEL_KEYS[id])
+            const name = id === 'shape' ? SHAPE_LABELS[g.shape] : id === 'line' ? LINE_LABELS[g.line] : label
+            const letter = letterOf(id, g)
+            const keys = [letter, digit].filter(Boolean) as string[]
             return (
               <button
                 key={id}
@@ -296,9 +366,11 @@ export default function BoardToolbar({
                 data-tool={id}
                 data-on={on || undefined}
                 data-drag={drag?.id === id || undefined}
+                data-digit={digit ?? undefined}
                 className="amx-tool"
-                title={digit ? `${label} — ${digit}` : label}
+                title={[name, keys.join(' · ')].filter(Boolean).join(' ')}
                 aria-label={label}
+                aria-keyshortcuts={keys.join(' ') || undefined}
                 aria-pressed={on}
                 onPointerDown={(e) => onDown(e, id)}
                 onPointerMove={onMove}
@@ -311,7 +383,6 @@ export default function BoardToolbar({
                 }}
               >
                 <Icon size={17} />
-                {digit && <span className="amx-tool-key">{digit}</span>}
               </button>
             )
           })}

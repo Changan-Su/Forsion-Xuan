@@ -104,3 +104,126 @@ html .excalidraw.amx-board-portal {
 /* 前缀压过引擎样式表(它在运行时 <link> 进来、排在后面)。 */
 html .excalidraw .Modal:has(.HelpDialog),
 html .excalidraw .help-icon { display: none; }
+
+/* ── 弹层:Forsion 菜单几何 + 进出场(12-11 方案 A)──────────────────────────────
+   右键菜单在画布根里(`.excalidraw > .popover.context-menu-popover > ul.context-menu`);主菜单、取色器、
+   紧凑档的属性弹层是 Radix 弹层,落在 body 下的 `.excalidraw.amx-board-portal` 里
+   (`[data-radix-popper-content-wrapper] > 内容`)。几何照 DESIGN §3「菜单几何」与笔记「⋯」菜单同一套:
+   12px 外壳、4px 内边距、32px 行、8px 行圆角、中性悬停底 --menu-hover、14/20 字、快捷键 12px 淡色靠右、
+   分隔线不通栏;外壳读浮层表面 token(--surface-menu / --surface-edge / --surface-blur),细描边 + --card-shadow。
+   进场 = ui-menu-enter 的同值副本(本插件可能跑在没有这条关键帧的老宿主上,所以自带一份):180ms、0.985 → 1 + 淡入;
+   退场 80ms 缩到 0.99 + 淡出。引擎关菜单是直接卸载,退场靠 menuMotion.ts 在原位留一个替身(data-amx-exit)。
+   缩放用独立的 scale 属性,不碰引擎拿来定位的 transform。减少动态效果时直接出现 / 消失。 */
+@keyframes amx-menu-enter {
+  from { opacity: 0; scale: 0.985; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes amx-menu-exit {
+  to { opacity: 0; scale: 0.99; }
+}
+
+/* 右键菜单。前缀 html …ul 是为了压过引擎的 `body.is-mobile .excalidraw .context-menu`(0,3,1,手机档留 2rem 左距和描边) */
+html .amx-boardhost .excalidraw ul.context-menu {
+  padding: var(--menu-shell-padding, 4px);
+  min-width: var(--menu-action-min, 168px);
+  border: 1px solid var(--surface-edge, var(--border));
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-menu, var(--bg-card));
+  backdrop-filter: var(--surface-blur, none);
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+  font-size: var(--menu-text-size, 14px);
+  line-height: var(--menu-line-height, 20px);
+  transform-origin: top left;
+  /* 引擎打开时把焦点放在整张菜单上,外壳会套一圈焦点环;键盘位置由行的悬停底表示 */
+  outline: none;
+  animation: amx-menu-enter var(--menu-enter-duration, 180ms) var(--menu-enter-ease, cubic-bezier(0.2, 0, 0.2, 1));
+}
+.amx-boardhost .excalidraw .context-menu-item {
+  min-width: 0;
+  min-height: var(--menu-item-min-height, 32px);
+  /* 左边留一格给勾:勾选项和普通项的字对齐在同一条竖线上 */
+  padding: var(--menu-item-pad-block, 6px) var(--menu-item-pad-inline, 8px) var(--menu-item-pad-block, 6px) 28px;
+  border-radius: var(--radius-sm, 8px);
+  grid-template-columns: 1fr auto;
+  column-gap: 16px;
+  font-size: inherit;
+  line-height: inherit;
+}
+.amx-boardhost .excalidraw .context-menu-item:hover,
+.amx-boardhost .excalidraw .context-menu-item:focus-visible { background-color: var(--menu-hover, var(--overlay-medium)); }
+.amx-boardhost .excalidraw .context-menu-item .context-menu-item__label { margin-inline-end: 0; }
+.amx-boardhost .excalidraw .context-menu-item .context-menu-item__shortcut {
+  opacity: 1;
+  color: var(--text-faint);
+  font-size: var(--ui-font-meta, 12px);
+}
+.amx-boardhost .excalidraw .context-menu-item.checkmark::before { left: 10px; color: var(--signal-mark, var(--accent-ink)); }
+/* 危险项:悬停照旧中性底,字是危险色(引擎原样是整行红底白字) */
+.amx-boardhost .excalidraw .context-menu-item.dangerous .context-menu-item__label,
+.amx-boardhost .excalidraw .context-menu-item:hover.dangerous .context-menu-item__label { color: var(--danger); }
+.amx-boardhost .excalidraw .context-menu-item:hover.dangerous { background-color: var(--menu-hover, var(--overlay-medium)); }
+.amx-boardhost .excalidraw .context-menu-item-separator { margin: 4px 8px; border-top: 1px solid var(--border); }
+
+/* 主菜单与引擎的其他下拉(字体等):同一套行几何 */
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu .dropdown-menu-container {
+  gap: 0;
+  padding: var(--menu-shell-padding, 4px);
+  border: 1px solid var(--surface-edge, var(--border));
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-menu, var(--bg-card));
+  backdrop-filter: var(--surface-blur, none);
+  box-shadow: var(--card-shadow);
+}
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu .dropdown-menu-item {
+  height: auto;
+  min-height: var(--menu-item-min-height, 32px);
+  padding: var(--menu-item-pad-block, 6px) var(--menu-item-pad-inline, 8px);
+  border-radius: var(--radius-sm, 8px);
+  font-size: var(--menu-text-size, 14px);
+  line-height: var(--menu-line-height, 20px);
+}
+/* 引擎这条带 !important(background-color: var(--button-hover) !important),只能同样加 */
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu:not(.manual-hover) .dropdown-menu-item:hover { background-color: var(--menu-hover, var(--overlay-medium)) !important; }
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu .dropdown-menu-item__shortcut {
+  opacity: 1;
+  padding-inline-start: 16px;
+  color: var(--text-faint);
+  font-size: var(--ui-font-meta, 12px);
+}
+/* 引擎的分隔线是行内样式的 1px div(margin .5rem 0 = 通栏),只能按样式认 */
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu-container > div[style*='height: 1px'] {
+  margin: 4px 8px !important;
+  background-color: var(--border) !important;
+}
+
+/* 取色器 / 紧凑档属性弹层:外壳同菜单档(12px、表面 token、细描边),内容排版归引擎 */
+html .excalidraw.amx-board-portal [data-radix-popper-content-wrapper] .Island,
+.amx-boardhost .excalidraw [data-radix-popper-content-wrapper] .Island {
+  border: 1px solid var(--surface-edge, var(--border));
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-menu, var(--bg-card));
+  backdrop-filter: var(--surface-blur, none);
+}
+
+/* 进场:Radix 弹层的内容(主菜单 / 取色器 / 属性弹层)、底部网格浮层。Radix 给了朝向锚点的原点。 */
+html .excalidraw.amx-board-portal [data-radix-popper-content-wrapper] > *,
+.amx-boardhost .excalidraw [data-radix-popper-content-wrapper] > * {
+  transform-origin: var(--radix-popper-transform-origin, top left);
+  animation: amx-menu-enter var(--menu-enter-duration, 180ms) var(--menu-enter-ease, cubic-bezier(0.2, 0, 0.2, 1));
+}
+.amx-boardhost .excalidraw .amx-gridpop {
+  transform-origin: bottom left;
+  animation: amx-menu-enter var(--menu-enter-duration, 180ms) var(--menu-enter-ease, cubic-bezier(0.2, 0, 0.2, 1));
+}
+/* 退场替身(menuMotion.ts):特异性要压过上面的进场,替身是原样克隆、身上带着进场动画 */
+[data-amx-exit] { pointer-events: none !important; }
+.amx-boardhost .excalidraw > [data-amx-exit] > .context-menu,
+html .excalidraw [data-radix-popper-content-wrapper][data-amx-exit] > * {
+  animation: amx-menu-exit var(--menu-exit-duration, 80ms) var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .amx-boardhost .excalidraw .context-menu,
+  html .excalidraw [data-radix-popper-content-wrapper] > *,
+  .amx-boardhost .excalidraw .amx-gridpop { animation: none; }
+}

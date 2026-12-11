@@ -4,7 +4,9 @@ import * as ReactDOMClient from 'react-dom/client'
 import * as ReactJSXRuntime from 'react/jsx-runtime'
 import { registerMessages } from '@xuan/host'
 import { getBoardUiMode } from './boardUiMode'
+import { boardHighlightColor } from './signal'
 import './boardText' // 文案 / 快捷键钩子,必须在引擎脚本执行前装好(见 boardText.ts)
+import './paper' // 导出时「跟纸面」的底色钩子(见 paper.ts)
 
 registerMessages({
   'boardengine.assetLoadFailed': {
@@ -67,7 +69,8 @@ const host = {
       isAndroid: android,
     }
   },
-  getHighlightColor: () => undefined, // 引擎兜底 rgba(0,118,255,a)
+  // 选框 / 控制点 / 画框与绑定高亮:读 DESIGN 的 --signal(深色档已补偿画布滤镜,见 signal.ts);宿主没有就回 undefined,引擎用 rgba(0,118,255,a)
+  getHighlightColor: boardHighlightColor,
   getMermaid: async () => null, // 没接 mermaid 转图
   loadFontFromFile: async () => null, // 本地字体库是 Obsidian 侧的东西
   activeExcalidrawView: null, // 引擎取不到就退回 document.body

@@ -7,6 +7,7 @@ import { X } from 'lucide-react'
 import { registerMessages, useI18n } from '@xuan/host'
 import { useEscape } from '@xuan/host'
 import { formatShortcut } from './boardText'
+import { TOOL_LETTERS } from './toolKeys'
 import './shortcutsDialog.css'
 
 registerMessages({
@@ -57,11 +58,8 @@ registerMessages({
 type Row = [label: string, ...keys: string[]]
 const GROUPS: Array<[title: string, rows: Row[]]> = [
   ['boardkeys.tools', [
-    // 数字键跟着自建工具条的排序走(toolbarOrder,用户能拖),这里只列字母键。
-    ['boardkeys.selection', 'V'], ['boardkeys.hand', 'H'], ['boardkeys.rectangle', 'R'], ['boardkeys.diamond', 'D'],
-    ['boardkeys.ellipse', 'O'], ['boardkeys.arrow', 'A'], ['boardkeys.line', 'L'], ['boardkeys.freedraw', 'P'],
-    ['boardkeys.text', 'T'], ['boardkeys.eraser', 'E'], ['boardkeys.frame', 'F'],
-    ['boardkeys.laser', 'K'], ['boardkeys.lock', 'Q'],
+    // 数字键跟着自建工具条的排序走(toolbarOrder,用户能拖),这里只列字母键(toolKeys.ts,工具条的悬停提示也读它)。
+    ...(Object.entries(TOOL_LETTERS).map(([tool, key]) => [`boardkeys.${tool}`, key]) as Row[]),
   ]],
   ['boardkeys.view', [
     ['boardkeys.zoomIn', 'Mod++'], ['boardkeys.zoomOut', 'Mod+-'], ['boardkeys.resetZoom', 'Mod+0'], ['boardkeys.fit', 'Shift+1'],
