@@ -384,8 +384,8 @@ export default function ExcalidrawCanvas({
       const host = hostRef.current
       if (!api || !host?.offsetWidth || preview || viewMode) return
       const st = api.getAppState()
-      // 正在画 / 正在打字 / 按着鼠标:别从光标底下挪走画布
-      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement) return
+      // 正在画 / 正在打字(画布文字或任何输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布
+      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || isTextEntry(document.activeElement)) return
       const cam = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
       const boxOf = (e: unknown): Box => getCommonBounds([e as OrderedExcalidrawElement]) as Box
       const whole: Area = { left: 0, top: 0, width: st.width, height: st.height }
