@@ -122,7 +122,9 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
       const sel = hasSelection(st)
       if (host.hasAttribute('data-selbar') !== sel) host.toggleAttribute('data-selbar', sel)
       if (!sel) host.removeAttribute('data-leftprops') // 下一次选中时左侧面板照旧让给浮条
-      const m = sel && !busy(st, pointerHeld()) ? selectionModel(st, api.getSceneElementsIncludingDeleted() as unknown as El[], getCommonBounds as unknown as BoundsOf) : null
+      // 浮条 portal 在 body 上,不随白板藏:白板挂在后台标签里(宽 0 / 已卸下)时当没有选区
+      const shown = root.isConnected && root.offsetWidth > 0
+      const m = sel && shown && !busy(st, pointerHeld()) ? selectionModel(st, api.getSceneElementsIncludingDeleted() as unknown as El[], getCommonBounds as unknown as BoundsOf) : null
       setModel((cur) => (sameModel(cur, m) ? cur : m))
       if (!m) return setPos((cur) => (cur ? null : cur))
       // 场景 → 画布根局部 px → 视口 px(画布根反补偿过界面缩放,比值一般是 1;以防万一按实测换算)
@@ -140,7 +142,11 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
     const offHeld = subscribePointerHeld(read)
     window.addEventListener('resize', read)
     window.addEventListener(UI_ZOOM_EVENT, read)
+    // 切标签藏起 / 露出白板时上面几路信号都不来,只有尺寸变
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
+    ro?.observe(root)
     return () => {
+      ro?.disconnect()
       offChange()
       offScroll()
       offHeld()
@@ -204,6 +210,14 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
     actions.push({ id: 'more', label: '', title: t('floatbar.more'), icon: <Ellipsis size={16} />, testId: 'board-floatbar-more', onRun: onMore })
   }
 
+  // Esc:浮条在时宿主 SelectionBar 在 window 上把 Esc 全拦下交给这里(画布 / 编辑框自己处理过的不会到这)。
+  // 所以这里必须让 Esc 有个结果:改字时交稿(同编辑框里按 Esc),否则取消选中(同画布上按 Esc)。
+  // 浮条随之收起,下一次 Esc 回到正常链路(比如关右栏属性);光收弹层不清选区会让 Esc 永远到不了右栏。
+  const close = (): void => {
+    if (model.mode === 'text') root.querySelector<HTMLTextAreaElement>('textarea.excalidraw-wysiwyg')?.blur()
+    else run('deselect')
+  }
+
   const gapTop = model.mode === 'text' ? GAP_TEXT : model.plus ? GAP_PLUS : model.rotateHandle ? GAP_ROTATE : GAP_PLAIN
   const bar = (
     <OverlayAt
@@ -222,7 +236,7 @@ export default function FloatBar({ api, root, host, dark, onMore }: {
       // 点在条的空白处也不能抢走焦点(改字时 textarea 一失焦就交稿);按钮各自也 preventDefault
       onMouseDown={(e) => e.preventDefault()}
     >
-      <SelectionBar tools={tools} actions={actions} moreLabel={t('floatbar.more')} />
+      <SelectionBar tools={tools} actions={actions} moreLabel={t('floatbar.more')} onClose={close} />
     </OverlayAt>
   )
   return createPortal(
