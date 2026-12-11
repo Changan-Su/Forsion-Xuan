@@ -384,8 +384,10 @@ export default function ExcalidrawCanvas({
       const host = hostRef.current
       if (!api || !host?.offsetWidth || preview || viewMode) return
       const st = api.getAppState()
-      // 正在画 / 正在打字(画布文字或任何输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布
-      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || isTextEntry(document.activeElement)) return
+      // 正在画 / 正在白板里打字(画布文字或白板自己的输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布。
+      // ⚠️ 只认白板里的输入框:用户刚在聊天输入框里回车发出请求,焦点就在那儿 —— 那正是要把新内容带进视野的时候。
+      const typing = host.contains(document.activeElement) && isTextEntry(document.activeElement)
+      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing) return
       const cam = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
       const boxOf = (e: unknown): Box => getCommonBounds([e as OrderedExcalidrawElement]) as Box
       const whole: Area = { left: 0, top: 0, width: st.width, height: st.height }
