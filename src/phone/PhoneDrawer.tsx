@@ -19,7 +19,8 @@ import { getCommonBounds } from '../forkRuntime'
 import { setPropsSlot, shellEngine } from '../shell/engine'
 import { dotColor } from '../shell/FloatBar'
 import { pointerHeld, subscribePointerHeld } from '../shell/pointerHeld'
-import { hasSelection, sameModel, selectionModel, type BoundsOf, type El, type SelModel, type St } from '../shell/selection'
+import { hasSelection, sameModel, sceneToLocal, selectionModel, type BoundsOf, type El, type SelModel, type St } from '../shell/selection'
+import { CaptureUpdateAction } from '../forkRuntime'
 import Sheet from './Sheet'
 import { drawerBusy, DRAWER_FILLS, DRAWER_STROKES, DRAWER_WIDTHS } from './drawerModel'
 
@@ -90,6 +91,31 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
   const ids = model?.ids ?? null
   useEffect(() => setPage('quick'), [ids])
 
+  // 抽屉升起时盖住了选区(选中的东西在屏幕下半):把画布往上推,让选区露在抽屉上方。只在这一组选区第一次升起时推一次,
+  // 之后用户自己平移就不再管;不进撤销栈。抽屉的高要等它画出来才知道(下一帧量)。
+  const nudged = useRef<string | null>(null)
+  const open = !!model && model.ids !== collapsed
+  useEffect(() => {
+    if (!open || !ids || nudged.current === ids) return
+    nudged.current = ids
+    const id = requestAnimationFrame(() => {
+      const sheet = root.querySelector<HTMLElement>('.amx-sheet')
+      const m = modelRef.current
+      if (!sheet || !m) return
+      const st = api.getAppState() as unknown as { scrollX: number; scrollY: number; zoom: { value: number } }
+      const v = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
+      const top = sceneToLocal(m.bounds[0], m.bounds[1], v).y
+      const bottom = sceneToLocal(m.bounds[2], m.bounds[3], v).y
+      const room = root.clientHeight - sheet.offsetHeight - 24 // 抽屉上沿再留一点
+      const over = bottom - room
+      if (over <= 0) return
+      // 推上去之后选区上沿别顶出屏幕上边(选区比空出来的地方还高时,只推到上沿贴顶)
+      const dy = Math.min(over, Math.max(0, top - 16))
+      if (dy > 0) api.updateScene({ appState: { scrollY: st.scrollY - dy / v.zoom } as never, captureUpdate: CaptureUpdateAction.NEVER })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [open, ids, api, root])
+
   // 收起后再点一下选中的东西 = 重新升起。等引擎处理完这一下(下一帧)再看选区还是不是那一组。
   useEffect(() => {
     if (!collapsed) return
@@ -127,7 +153,6 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
 
   if (!engine) return null
   const run = (name: string, value?: unknown): void => { engine.run(name, value) }
-  const open = !!model && model.ids !== collapsed
   const textOnly = (model ?? lastModel.current)?.single?.type === 'text'
 
   const swatches = (picks: readonly string[], cur: string | null | undefined, action: string, field: string, label: string): React.JSX.Element => (
