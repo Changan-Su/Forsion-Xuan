@@ -8,8 +8,11 @@
  *     引擎重挂那块 DOM 时这里会卸载重建,状态放组件里就会自己收回去(同 ExcalidrawCanvas 里笔 / 合并按钮的 ref)。
  *  ⚠️ 当前工具不在六颗里(荧光笔、抓手、画框…)时「⋯」亮起,当前工具不能从界面上消失。
  *     判据是「六颗都没亮」,不是「藏起来的某颗亮了」—— 锁是修饰而不是工具,文件里带着锁打开时
- *     后者会让「⋯」一直亮着。 */
-import { useSyncExternalStore } from 'react'
+ *     后者会让「⋯」一直亮着。
+ *  ⚠️ 两态之间整条换根(精简 div ↔ BoardToolbar),点下去的那颗「⋯」随之销毁,焦点掉到 body ——
+ *     数字键(只认 .excalidraw 里的目标)和引擎快捷键(只听自己容器)就全哑了,键盘也没法再按一次收回。
+ *     所以切换后把焦点交给新的「⋯」。 */
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Ellipsis } from 'lucide-react'
 import BoardToolbar, { LABEL_KEYS, activateTool, iconOf, isActive, type ToolRefs } from './BoardToolbar'
 import { digitFor, getToolbarLayout, subscribeToolbarLayout, type ToolId } from './toolbarOrder'
@@ -39,6 +42,13 @@ export default function EmbedToolbar({
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const layout = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
+  const moreRef = useRef<HTMLButtonElement>(null)
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!refocus.current) return
+    refocus.current = false
+    moreRef.current?.focus({ preventScroll: true })
+  }, [open])
   if (!api) return null
   const g = refs.group.current
   const pen = refs.pen.current
@@ -49,6 +59,7 @@ export default function EmbedToolbar({
     <>
       <span className="amx-toolbar-sep" aria-hidden />
       <button
+        ref={moreRef}
         type="button"
         className="amx-tool"
         data-more=""
@@ -56,7 +67,10 @@ export default function EmbedToolbar({
         title={more}
         aria-label={more}
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={() => {
+          refocus.current = true
+          onToggle()
+        }}
       >
         <Ellipsis size={17} />
       </button>
