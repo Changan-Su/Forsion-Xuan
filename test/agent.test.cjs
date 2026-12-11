@@ -383,3 +383,14 @@ test('check: a connector label longer than its connector is an overflow', async 
   const roomy = await edit({ elements: [rect('r1', 0, 0), rect('r2', 400, 0)] }, { ops: [{ op: 'connect', from: 'r1', to: 'r2', label: 'a long label here' }] })
   assert.deepEqual(roomy.issues, [])
 })
+
+test('malformed requests answer errors instead of throwing', async () => {
+  const scene = { elements: [rect('r1', 0, 0)] }
+  for (const req of [null, { graph: { nodes: 'x' } }, { ops: 'x' }, { ops: [null, 5] }, { ops: [{ op: 'move', ids: ['r1'], at: 'x' }] }, { graph: { nodes: [{ id: 'a', label: 1 }] } }]) {
+    const res = await edit(scene, req)
+    assert.ok(res.errors.length, JSON.stringify(req))
+    assert.equal(res.scene, scene)
+  }
+  const broken = await edit({ elements: [rect('r1', 0, 0)] }, { ops: [{ op: 'add', type: 'rectangle', label: 'x' }] })
+  assert.deepEqual(broken.errors, [])
+})

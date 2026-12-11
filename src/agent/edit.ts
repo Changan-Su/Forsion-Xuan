@@ -104,8 +104,19 @@ const pointsSize = (pts: ReadonlyArray<readonly [number, number]>) => {
 
 type Linear = { from: string; to: string; label?: string; kind: 'arrow' | 'line'; style?: BoardStyle; both?: boolean; id?: unknown }
 
+const rejected = (scene: SceneLike, errors: string[]): AgentEditResult => ({ scene, idMap: {}, changed: { added: [], updated: [], deleted: [] }, issues: [], errors })
+
 export async function editScene(engine: AgentEngine, scene: SceneLike, req: AgentEditRequest): Promise<AgentEditResult> {
-  const reject = (errors: string[]): AgentEditResult => ({ scene, idMap: {}, changed: { added: [], updated: [], deleted: [] }, issues: [], errors })
+  try {
+    return await editUnsafe(engine, scene, req)
+  } catch (e) {
+    // A bug or malformed scene must still answer "invalid, nothing written", never half a scene.
+    return rejected(scene, [`internal error: ${e instanceof Error ? e.message : String(e)}`])
+  }
+}
+
+async function editUnsafe(engine: AgentEngine, scene: SceneLike, req: AgentEditRequest): Promise<AgentEditResult> {
+  const reject = (errors: string[]) => rejected(scene, errors)
   if (!req || typeof req !== 'object') return reject(['request must be an object'])
   const ops = req.ops ?? []
   if (!Array.isArray(ops)) return reject(['ops must be an array'])
@@ -286,8 +297,9 @@ class Editor {
         if (t) push(t.originalText ?? t.text, t.fontSize, t.fontFamily)
       }
     }
-    for (const n of graph?.nodes ?? mermaid?.nodes ?? []) push(n?.label)
-    for (const e of graph?.edges ?? mermaid?.edges ?? []) push(e?.label, EDGE_FONT_SIZE)
+    const list = (v: unknown): Array<{ label?: unknown } | null> => (Array.isArray(v) ? v : [])
+    for (const n of list(graph ? graph.nodes : mermaid?.nodes)) push(n?.label)
+    for (const e of list(graph ? graph.edges : mermaid?.edges)) push(e?.label, EDGE_FONT_SIZE)
     return out
   }
 
