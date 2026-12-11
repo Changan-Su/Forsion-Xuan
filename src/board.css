@@ -134,6 +134,10 @@
     opacity var(--collapse-duration, 200ms) var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
 }
 .amx-boardhost .excalidraw .layer-ui__wrapper .zen-mode-transition.layer-ui__wrapper__footer-left--transition-bottom { opacity: 0; }
+/* 缩放条那一栏引擎给的是「往左滑出」,规则挂在 :root[dir] 上,Forsion 的 <html> 不带 dir → 一直留在原地。
+   改成和另外两块一样往下退;撤销岛是它的孩子,父级已经在挪,自己就不再叠一份位移。 */
+.amx-boardhost .excalidraw .layer-ui__wrapper .zen-mode-transition.layer-ui__wrapper__footer-left--transition-left { transform: translateY(92px); opacity: 0; }
+.amx-boardhost .excalidraw .layer-ui__wrapper .layer-ui__wrapper__footer-left--transition-left .layer-ui__wrapper__footer-left--transition-bottom { transform: none; }
 .amx-boardhost .excalidraw .layer-ui__wrapper button.disable-zen-mode {
   left: 50%; right: auto; transform: translateX(-50%);
   padding: 10px 16px; border: 0; border-radius: var(--radius-pill, 999px);
