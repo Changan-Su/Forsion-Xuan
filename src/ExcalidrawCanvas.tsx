@@ -23,7 +23,7 @@ import { setBoardSignalTheme } from './signal'
 import { PAPER_BACKGROUND } from './paper'
 import { shellEngine } from './shell/engine'
 import { useBoardShell } from './shell/useBoardShell'
-import { LibraryFeed } from './shell/LibraryPanel'
+import LibraryPanel, { LibraryFeed } from './shell/LibraryPanel'
 import FloatBar from './shell/FloatBar'
 import PlusHandles from './shell/PlusHandles'
 import './shell/shell.css'
@@ -371,7 +371,7 @@ export default function ExcalidrawCanvas({
    *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
   const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
   const [feed] = useState(() => new LibraryFeed())
-  const { propsRoot, propsSlot } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, feed })
+  const { propsRoot, propsSlot, libs } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom })
   // 右栏属性面板里也要笔排 / 形状 / 线切换(第二个锚点,各 portal 一份)
   const propsAnchor = useEngineAnchor(propsSlot, '.Island > .selected-shape-actions', 'amx-panel-slot')
   /** 画布底色此刻是不是「跟纸面」(transparent):外壳菜单里那一项打勾。setState 同值不重渲。 */
@@ -949,6 +949,8 @@ export default function ExcalidrawCanvas({
       {propsAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, propsAnchor)}
       {/* 右栏属性的空态:没选中、选择工具时引擎不画面板(显隐门不动),容器是空的 → 这句话(CSS 按 :empty 显隐) */}
       {propsRoot && createPortal(<p className="amx-props-empty">{t('excalicanvas.propsEmpty')}</p>, propsRoot)}
+      {/* 右栏「素材库」标签:宿主给的挂载点,从画布这棵树 portal 进去(吃得到宿主的界面语言,见 useBoardShell) */}
+      {api && libs.map((l) => createPortal(<LibraryPanel api={api} feed={feed} dark={theme === 'dark'} />, l.el, l.key))}
       {/* 选区浮条与四边「+」(外壳 B + D) */}
       {floatBar && api && root && hostRef.current && (
         <FloatBar

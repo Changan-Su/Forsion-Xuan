@@ -7,14 +7,15 @@
  *  这里在 document 捕获阶段记下每次按下时菜单开没开,toggle 认那一次按下(键盘没有按下,看当前状态)。
  *
  *  右栏属性:setPropsHost(el) 在 el 里建 `.excalidraw.amx-board-portal.amx-props-host`(吃引擎 CSS 与主题桥,
- *  深色加 theme--dark,同一份反向 zoom),里面的 `.amx-props-slot` 登记给引擎补丁;画布重渲一次让 LayerUI 重画。 */
+ *  深色加 theme--dark,同一份反向 zoom),里面的 `.amx-props-slot` 登记给引擎补丁;画布重渲一次让 LayerUI 重画。
+ *
+ *  素材库:mountLibrary(el) 只把 el 记进 state,由画布自己的 React 树 createPortal 画进去(返回的 libs)——
+ *  不另起 React 根:独立根里没有宿主的界面语言上下文,英文窗口里会显示中文(Codex 评审 P3)。 */
 import { useEffect, useRef, useState } from 'react'
-import { mountHostReact } from '@xuan/host'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import type { BoardShell } from '../canvasTypes'
 import { CaptureUpdateAction } from '../forkRuntime'
 import { setPropsSlot, shellEngine } from './engine'
-import LibraryPanel, { type LibraryFeed } from './LibraryPanel'
 
 /** 下拉离 anchor 下沿多远(视口 px)。 */
 const MENU_GAP = 4
@@ -52,21 +53,25 @@ export function placeMenu(menu: HTMLElement, anchor: HTMLElement): void {
   menu.setAttribute('data-amx-shell', '')
 }
 
-export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, feed }: {
+/** 宿主给的素材库挂载点(右栏标签里)。key 给 createPortal。 */
+export type LibrarySlot = { el: HTMLElement; key: string }
+
+let libSeq = 0
+
+export function useBoardShell({ api, enabled, registerShell, dark, hostZoom }: {
   api: ExcalidrawImperativeAPI | null
   /** 总开关 shellUi(registerShell 给了、不是手机 / preview / 只读) */
   enabled: boolean
   registerShell?: (shell: BoardShell) => () => void
   dark: boolean
   hostZoom: string
-  feed: LibraryFeed
-}): { propsRoot: HTMLElement | null; propsSlot: HTMLElement | null } {
+}): { propsRoot: HTMLElement | null; propsSlot: HTMLElement | null; libs: readonly LibrarySlot[] } {
   const [props, setProps] = useState<{ root: HTMLElement; slot: HTMLElement } | null>(null)
+  const [libs, setLibs] = useState<readonly LibrarySlot[]>([])
   const register = useRef(registerShell)
   register.current = registerShell
   const live = useRef({ dark, hostZoom })
   live.current = { dark, hostZoom }
-  const libMounts = useRef(new Set<{ render(): void; dispose(): void }>())
   const press = useRef<{ target: Node | null; wasOpen: boolean; at: number } | null>(null)
 
   useEffect(() => {
@@ -134,42 +139,33 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, fee
       },
       setPropsHost,
       mountLibrary(el) {
-        const node = (): React.ReactNode => <LibraryPanel api={api} feed={feed} dark={live.current.dark} />
-        const h = mountHostReact(el, node())
+        // 画布下一次提交时 portal 进去(不是同步出现);卸载时画布已经没了 / el 已摘下都不碍事
+        const slot: LibrarySlot = { el, key: `lib${++libSeq}` }
+        setLibs((cur) => [...cur, slot])
         let gone = false
-        const entry = {
-          render: () => h.render(node()),
-          dispose: () => {
-            if (gone) return
-            gone = true
-            libMounts.current.delete(entry)
-            h.dispose()
-          },
+        return () => {
+          if (gone) return
+          gone = true
+          setLibs((cur) => cur.filter((s) => s !== slot))
         }
-        libMounts.current.add(entry)
-        return entry.dispose
       },
     }
     const off = register.current(shell)
-    const mounts = libMounts.current
     return () => {
       off()
       document.removeEventListener('pointerdown', onDown, true)
       cancelAnimationFrame(frame)
       setPropsHost(null)
-      for (const m of [...mounts]) m.dispose()
+      setLibs([])
     }
-  }, [enabled, api, feed])
+  }, [enabled, api])
 
-  // 深浅 / 界面缩放变了:右栏容器与素材库跟着变
+  // 深浅 / 界面缩放变了:右栏容器跟着变(素材库是画布树里的 portal,跟着画布重渲)
   useEffect(() => {
     if (!props) return
     props.root.classList.toggle('theme--dark', dark)
     if (props.root.style.zoom !== hostZoom) props.root.style.zoom = hostZoom
   }, [props, dark, hostZoom])
-  useEffect(() => {
-    for (const m of libMounts.current) m.render()
-  }, [dark])
 
-  return { propsRoot: props?.root ?? null, propsSlot: props?.slot ?? null }
+  return { propsRoot: props?.root ?? null, propsSlot: props?.slot ?? null, libs }
 }
