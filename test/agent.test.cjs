@@ -160,6 +160,16 @@ test('connect detours around a shape in the way', async () => {
   assert.equal(res.issues.filter((i) => i.kind === 'arrow_crosses').length, 0)
 })
 
+test('a return connector between an already connected pair bends instead of overlapping', async () => {
+  const res = await edit({ elements: [rect('r1', 0, 0), rect('r2', 400, 0)] }, {
+    ops: [{ op: 'connect', tempId: 'go', from: 'r1', to: 'r2' }, { op: 'connect', tempId: 'back', from: 'r2', to: 'r1', label: 'retry' }],
+  })
+  const m = byId(res.scene)
+  assert.equal(m.get(res.idMap.go).points.length, 2)
+  assert.equal(m.get(res.idMap.back).points.length, 3)
+  assert.ok(Math.abs(A.absPoints(m.get(res.idMap.back))[1][1] - 30) >= 30, 'bent away from the first')
+})
+
 test('update: label re-laid out and centred, move carries label and re-aims arrows', async () => {
   const first = await edit({ elements: [rect('r1', 0, 0), rect('r2', 400, 0)] }, {
     ops: [

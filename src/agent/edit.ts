@@ -359,7 +359,8 @@ class Editor {
       .filter((e) => !ab.some((x) => boxContains(bbox(e), x)))
       .map((e) => insetPolygon(polygon(e), 3))
   }
-  /** Outline-to-outline path between two shapes, aimed at their centres; bends once around shapes in the way. */
+  /** Outline-to-outline path between two shapes, aimed at their centres. Bends once (a curved arrow) around shapes
+   *  in the way, and when the pair is already connected, so a second / return connector does not sit on the first. */
   route(a: El, b: El): Pt[] {
     const fa = center(a)
     const fb = center(b)
@@ -371,16 +372,22 @@ class Editor {
     const straight = ends()
     const obstacles = this.routeObstacles(a, b)
     const clear = (path: Pt[]) => !obstacles.some((poly) => polylineCrossesPolygon(path, poly))
-    if (clear(straight)) return straight
+    const pair = new Set([a.id, b.id])
+    const parallel = this.liveAll().filter(
+      (e) => LINEAR.has(e.type) && e.startBinding && e.endBinding && e.startBinding.elementId !== e.endBinding.elementId && pair.has(e.startBinding.elementId) && pair.has(e.endBinding.elementId),
+    ).length
+    if (!parallel && clear(straight)) return straight
     const [p, q] = straight
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
     const n: Pt = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len]
     const m: Pt = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]
-    for (const k of [1, -1, 2, -2, 3, -3, 4, -4, 6, -6]) {
-      const path = ends([Math.round(m[0] + n[0] * k * 50), Math.round(m[1] + n[1] * k * 50)])
+    const bend = (k: number) => ends([Math.round(m[0] + n[0] * k), Math.round(m[1] + n[1] * k)])
+    const steps = parallel ? [1, 2, 3, 4].flatMap((i) => [i * 40 * (parallel % 2 ? 1 : -1) * Math.ceil(parallel / 2), -i * 40 * Math.ceil(parallel / 2)]) : [1, -1, 2, -2, 3, -3, 4, -4, 6, -6].map((k) => k * 50)
+    for (const k of steps) {
+      const path = bend(k)
       if (clear(path)) return path
     }
-    return straight
+    return parallel ? bend(steps[0]) : straight
   }
   setPoints(id: string, abs: Pt[]): void {
     const m = this.mut(id)
