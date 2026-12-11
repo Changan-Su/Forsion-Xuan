@@ -957,6 +957,7 @@ export default function ExcalidrawCanvas({
           api={api}
           root={root as HTMLElement}
           host={hostRef.current}
+          propsRoot={propsRoot}
           dark={theme === 'dark'}
           onMore={onRequestProps ?? (() => hostRef.current?.toggleAttribute('data-leftprops'))}
         />
