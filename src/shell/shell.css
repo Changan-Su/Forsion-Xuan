@@ -102,5 +102,8 @@
 
 /* ⌥/(引擎 stats 动作)那块「属性 / 概况」:引擎写的是 position:fixed、贴视口右上(top 60px / right 3em)——
    白板不铺满窗口时它会压到宿主右栏、标签栏或头行上。外壳态把它收回白板里,贴右边、落在头行下面。
-   包含块是顶栏右端那个 1px 宽的 .mobile-misc-tools-container(白板顶下约 80px)。 */
-.amx-boardhost[data-shell] .excalidraw .exc-stats { position: absolute; top: -12px; right: 8px; }
+   包含块是顶栏右端的 .mobile-misc-tools-container(白板顶下约 80px):外壳态里面的素材库钮藏了,它只剩 1×2px,
+   引擎又给它 overflow:hidden(裁素材库钮的圆角用)—— 不放开,统计面板整块被裁掉、看不见(12-11 真窗口回归)。
+   全屏不在此列:素材库钮回来了(要那道裁切),白板铺满窗口,引擎原来的 fixed 位置就对。 */
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .mobile-misc-tools-container { overflow: visible; }
+.amx-boardhost[data-shell]:not([data-full]) .excalidraw .exc-stats { position: absolute; top: -12px; right: 8px; }
