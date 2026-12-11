@@ -6,8 +6,9 @@
  *
  *  ⚠️ 深色档的交互画布有一层 CSS 滤镜 `invert(93%) hue-rotate(180deg)`(引擎的 --theme-filter,别动它),
  *     直接给 --signal 会被反成另一种颜色。所以深色时先过一遍这层滤镜的逆运算,画出来正好是 --signal。
- *  ⚠️ 这个回调是全局的(引擎只认一个宿主),同一窗口里的 Better PDF 批注面也走它。深浅取最近一块
- *     白板 / 批注面报上来的主题(setBoardSignalTheme)。 */
+ *  ⚠️ 这个回调是全局的(引擎只认一个宿主),同一窗口里的 Better PDF 批注面也走它。深浅只由白板视图报
+ *     (setBoardSignalTheme = 应用的明暗):批注面常年是浅色,让它报会把已开着的深色白板的选框带偏(Codex 评审)。
+ *     批注面在深色应用里拿到的是补偿过的颜色,画在不反相的浅色面上是一支偏深的同色系蓝,能接受。 */
 
 export type Rgb = [number, number, number]
 

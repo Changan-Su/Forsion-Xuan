@@ -25,6 +25,9 @@ function exitMs(): number {
 const isPortalWithPopper: ExitMatch = (el) =>
   el.classList.contains('amx-board-portal') && !!el.querySelector('[data-radix-popper-content-wrapper]')
 
+/** 同一次摘除只留一个替身:几块白板同时开着时,每块都在盯同一个弹层根。 */
+const ghosted = new WeakSet<Node>()
+
 /** 盯 `parent` 的直接孩子;被摘掉、且 `match` 认的,原位留一个退场替身。返回停止盯梢的函数。 */
 export function ghostOnRemove(parent: HTMLElement, match: ExitMatch): () => void {
   const mo = new MutationObserver((recs) => {
@@ -32,7 +35,8 @@ export function ghostOnRemove(parent: HTMLElement, match: ExitMatch): () => void
     for (const r of recs) {
       for (const n of r.removedNodes) {
         if (!(n instanceof HTMLElement) || n.hasAttribute('data-amx-exit') || !match(n)) continue
-        if (!parent.isConnected) continue
+        if (!parent.isConnected || ghosted.has(n)) continue
+        ghosted.add(n)
         const ghost = n.cloneNode(true) as HTMLElement
         ghost.setAttribute('data-amx-exit', '')
         // 整个弹层根当替身时,真正播退场的是里面的 Radix 包装层(CSS 认的是它)

@@ -122,8 +122,8 @@ html .excalidraw .help-icon { display: none; }
   to { opacity: 0; scale: 0.99; }
 }
 
-/* 右键菜单 */
-.amx-boardhost .excalidraw .context-menu {
+/* 右键菜单。前缀 html …ul 是为了压过引擎的 `body.is-mobile .excalidraw .context-menu`(0,3,1,手机档留 2rem 左距和描边) */
+html .amx-boardhost .excalidraw ul.context-menu {
   padding: var(--menu-shell-padding, 4px);
   min-width: var(--menu-action-min, 168px);
   border: 1px solid var(--surface-edge, var(--border));
@@ -183,7 +183,8 @@ html .excalidraw .help-icon { display: none; }
   font-size: var(--menu-text-size, 14px);
   line-height: var(--menu-line-height, 20px);
 }
-:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu:not(.manual-hover) .dropdown-menu-item:hover { background-color: var(--menu-hover, var(--overlay-medium)); }
+/* 引擎这条带 !important(background-color: var(--button-hover) !important),只能同样加 */
+:is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu:not(.manual-hover) .dropdown-menu-item:hover { background-color: var(--menu-hover, var(--overlay-medium)) !important; }
 :is(.amx-boardhost .excalidraw, html .excalidraw.amx-board-portal) .dropdown-menu .dropdown-menu-item__shortcut {
   opacity: 1;
   padding-inline-start: 16px;

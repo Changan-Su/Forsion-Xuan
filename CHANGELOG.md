@@ -9,7 +9,7 @@
 - The context menu, main menu, color picker and property popovers use the Forsion menu geometry, with a short enter and exit animation.
 - In zen mode the top and bottom bars slide off the edges together.
 - Selection boxes, handles and binding highlights use the theme's signal color instead of the engine blue. Dark mode compensates for the canvas filter.
-- A drawing whose background is `transparent`, or unset, follows the paper color in light and dark mode. Exported images fill the background with the paper color. Drawings with a stored color keep it.
+- A drawing whose background is `transparent` follows the paper color in light and dark mode. PNG exports with a background fill it with the paper color. Drawings with a stored color, or none, keep the previous behavior.
 
 ## 0.1.0
 

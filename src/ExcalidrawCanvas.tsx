@@ -19,7 +19,6 @@ import { Eye, Grid3x3, Keyboard, Magnet } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
-import { withPaperBackground } from './paper'
 import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
@@ -241,8 +240,7 @@ export default function ExcalidrawCanvas({
   const uiMode = useSyncExternalStore(subscribeBoardUiMode, getBoardUiMode, getBoardUiMode)
   // 笔 / 合并按钮的「最近用过哪个成员」都归**画布**持有:工具栏与属性面板都是 portal 进引擎 DOM 的,
   // 引擎一重挂它们就卸载重建,ref 放在组件里必然归零(上一轮 Codex 抓到的就是这个 bug 类)。
-  // 没写底色的白板跟纸面(paper.ts);写了的原样
-  const [seed] = useState(() => readToolSeed(initialTools, withPaperBackground(initialData as ExcalidrawInitialDataState & { appState?: Record<string, unknown> | null })))
+  const [seed] = useState(() => readToolSeed(initialTools, initialData))
   const penState = useRef(newPenState(seed.pen, seed.parkedPen))
   const groupState = useRef(seed.group)
   const previousTools = useRef<Record<string, unknown> | null>(null)
@@ -352,14 +350,15 @@ export default function ExcalidrawCanvas({
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
 
-  // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)
+  // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
   useEffect(() => setBoardSignalTheme(theme), [theme])
 
   /** 引擎的提示行只在第一次打开白板时出一次(12-11 方案 A):3 秒,淡出走 CSS(board.css),到点卸掉标记。
    *  手机、Desk 磁贴、分享页不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
   const [hint, setHint] = useState(false)
   useEffect(() => {
-    if (!api || preview || viewMode || phone || hintShown) return
+    // 藏在后台标签里挂载的不算「出过」:那 3 秒没人看得见
+    if (!api || preview || viewMode || phone || hintShown || !hostRef.current?.offsetWidth) return
     hintShown = true
     try {
       if (localStorage.getItem(HINT_KEY)) return
@@ -369,7 +368,10 @@ export default function ExcalidrawCanvas({
     }
     setHint(true)
     const id = window.setTimeout(() => setHint(false), 3000)
-    return () => window.clearTimeout(id)
+    return () => {
+      window.clearTimeout(id)
+      setHint(false) // 中途换成手机档 / 卸载:计时器没了,标记也一起收
+    }
   }, [api, preview, viewMode, phone])
 
   // 合并按钮记住「最近用过的成员」。键盘直接按 r/d/o/a/l 也算 —— 所以只能盯 appState,不能只在点击时记。

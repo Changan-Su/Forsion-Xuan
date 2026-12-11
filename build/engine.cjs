@@ -133,12 +133,12 @@ const TEXT_PATCHES = [
 ]
 /** 纸面底色补丁(12-11 方案 A,逻辑在 src/paper.ts):引擎的导出 / 复制为 PNG / SVG 都进 eE,底色是「跟纸面」
  *  (transparent)时换成导出那一刻的纸面色。钩子不答(undefined)就走引擎原值。规则同上,改了把 PAPER_PATCH 加一。 */
-const PAPER_PATCH = 1
+const PAPER_PATCH = 2
 const PAPER_PATCHES = [
   // eE(类型, 元素, appState, 文件, { exportBackground, exportPadding, viewBackgroundColor: r, … })
   [
     'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{',
-    'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{r=globalThis.__forsionBoardPaper?.exportBackground?.(r,t)??r;',
+    'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{r=globalThis.__forsionBoardPaper?.exportBackground?.(r,t,A,i)??r;',
   ],
 ]
 function applyPatches(src, patches, what) {
