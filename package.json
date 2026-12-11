@@ -16,7 +16,8 @@
     "THIRD_PARTY_NOTICES*",
     "NOTICE",
     "licenses",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "skills"
   ],
   "exports": {
     "./manifest.json": "./manifest.json",
@@ -36,7 +37,8 @@
     "build": "node build/build.cjs",
     "test": "node --test test/*.test.cjs",
     "prepack": "npm run typecheck && npm run build && npm test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke:agent": "node build/agent-smoke.cjs"
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "npm:@zsviczian/excalidraw@0.18.122",

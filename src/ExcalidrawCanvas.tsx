@@ -50,6 +50,7 @@ import {
   type Bounds,
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
+import { agentContextMenu } from './agentMenu'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -229,6 +230,7 @@ export default function ExcalidrawCanvas({
   settings,
   onSettings,
   onSceneChange,
+  onSendToAgent,
   registerApplier,
   viewMode = false,
   preview = false,
@@ -442,7 +444,7 @@ export default function ExcalidrawCanvas({
 
   useEffect(() => {
     if (!api || !registerApplier) return
-    return registerApplier((remote) => {
+    return registerApplier((remote, opts) => {
       const live = api.getSceneElementsIncludingDeleted() as unknown as SceneElement[]
       const merged = reconcileElements(live, remote.elements ?? [])
       if (sameElements(merged, live)) return // 已收敛:零动作,斩断「合并→onChange→写盘→回声」链
@@ -453,7 +455,8 @@ export default function ExcalidrawCanvas({
       const keepActive = active?.type === 'freedraw' && merged.includes(active as unknown as SceneElement)
       api.updateScene({
         elements: keepActive ? restored.map(el => el.id === active.id ? active : el) : restored,
-        captureUpdate: CaptureUpdateAction.NEVER, // 远端笔画不进本端 undo 栈
+        // 远端笔画不进本端 undo 栈;agent writes are one undoable step each (RemoteApplyOptions in canvasTypes.ts).
+        captureUpdate: opts?.agentTurn ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER,
       })
       const files = Object.values(remote.files ?? {})
       if (files.length) api.addFiles(files as BinaryFileData[])
@@ -795,6 +798,7 @@ export default function ExcalidrawCanvas({
     >
       <Excalidraw
         onExcalidrawAPI={setApi}
+        onContextMenu={agentContextMenu(onSendToAgent)}
         initialData={seed.data}
         theme={theme}
         langCode={langCode}

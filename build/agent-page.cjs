@@ -1,0 +1,162 @@
+/**
+ * Headless page running the packaged Xuan agent core (assets/renderer.js + the patched engine + offline fonts).
+ * Backs `npm run smoke:agent` and the live-model board harness. Keep this API stable.
+ *
+ *   const { openAgentPage } = require('<Forsion-Xuan checkout>/build/agent-page.cjs')   // by path; not in the npm package
+ *   const page = await openAgentPage({ assetsDir, headless = true })
+ *   await page.edit(scene, req)        → XuanAgentCore.edit result { scene, idMap, changed, issues, errors }
+ *   await page.render(scene, opts)     → { dataUrl, width, height } | null   (XuanAgentCore.render)
+ *   await page.check(scene, onlyIds)   → BoardLayoutIssue[]                  (XuanAgentCore.check)
+ *   await page.fonts()                 → [{ family, status }] of the document's font faces (diagnostics)
+ *   await page.close()
+ *   page.page                          → the Playwright Page;  page.errors → page errors / console errors seen
+ *
+ *   Board history probe (mounts the real Canvas):
+ *   await page.mountCanvas(scene, opts)→ mounts <Canvas> with a registerApplier hook (replacing the previous one);
+ *                                        opts.viewport = initialViewport {x, y, z}; opts.sendToAgent = pass onSendToAgent
+ *                                        (refs collected in window.__sentToAgent)
+ *   await page.applyRemote(scene, opts)→ calls the canvas applier (opts = { agentTurn } for agent writes)
+ *   await page.canvasScene()           → the canvas's current scene (parsed serializeAsJSON)
+ *   await page.undo()                  → Ctrl/Cmd+Z on the canvas
+ *
+ * `scene` is a parsed .excalidraw scene ({ elements, appState, files }); everything crosses as JSON.
+ * Assets are served from a fake origin through request interception (no port, no file:// font CORS); every other
+ * request is aborted, so fonts must come from `assetsDir/fonts` (the esm.sh fallback is never reached).
+ * Playwright: `PLAYWRIGHT_PATH` (module dir) → playwright / playwright-core next to Xuan → Genesis desktop's copy.
+ * React / ReactDOM come from Xuan's node_modules, bundled on the fly with esbuild.
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+
+const ROOT = path.resolve(__dirname, '..')
+const ORIGIN = 'http://xuan-agent.local'
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.json': 'application/json', '.html': 'text/html' }
+
+function loadPlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_PATH,
+    'playwright',
+    'playwright-core',
+    path.resolve(ROOT, '../Forsion-Genesis/desktop/node_modules/playwright-core'),
+    path.resolve(ROOT, '../../Forsion-Genesis/desktop/node_modules/playwright-core'),
+  ].filter(Boolean)
+  for (const c of candidates) {
+    try {
+      return require(require.resolve(c, { paths: [ROOT] }))
+    } catch {}
+  }
+  throw new Error(`Playwright not found (tried ${candidates.join(', ')}); set PLAYWRIGHT_PATH to a playwright(-core) directory`)
+}
+
+function hostShim() {
+  const esbuild = require('esbuild')
+  const out = esbuild.buildSync({
+    stdin: {
+      contents: `import React from 'react'; import * as reactDOM from 'react-dom'; import * as reactClient from 'react-dom/client'; import * as jsx from 'react/jsx-runtime';
+        window.__xuanHostShim = { React, reactDOM, reactClient, jsx }`,
+      resolveDir: ROOT,
+      loader: 'js',
+    },
+    bundle: true, write: false, format: 'iife', target: 'es2022', minify: true,
+    define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
+  })
+  return out.outputFiles[0].text
+}
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8">
+<script>window.EXCALIDRAW_ASSET_PATH = location.origin + '/'; window.EXCALIDRAW_EXPORT_SOURCE = 'Forsion Xuan agent page'</script>
+<link rel="stylesheet" href="/excalidraw.css">
+<script src="/host-shim.js"></script>
+<script src="/renderer.js"></script>
+<link rel="stylesheet" href="/renderer.css">
+<style>html,body{margin:0}#canvas{width:1200px;height:800px;position:relative}</style>
+</head><body><div id="canvas"></div><script>
+const load = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('failed to load ' + src)); document.head.appendChild(s) })
+const messages = {}
+const fill = (t, vars) => Object.entries(vars || {}).reduce((s, [k, v]) => s.split('{' + k + '}').join(String(v)), t)
+const translate = (key, vars) => fill(messages[key] ? messages[key].en : key, vars)
+const H = window.__xuanHostShim
+const host = {
+  react: H.React, reactDOM: H.reactDOM, reactClient: H.reactClient, jsx: H.jsx,
+  mountHostReact(el, node, onDispose) { const root = H.reactClient.createRoot(el); root.render(node); return { render: n => root.render(n), dispose() { root.unmount(); onDispose && onDispose() } } },
+  UI_ZOOM_EVENT: 'forsion:ui-zoom', useNativeChromeExtras() {}, reducedMotion: () => true, useEscape() {},
+  registerMessages: m => Object.assign(messages, m), translate, translateFor: (l, k) => (messages[k] && messages[k][l]) || k,
+  useI18n: () => ({ t: translate }), engineReady: () => load('/excalidraw.js'),
+}
+window.__xuanReady = ForsionXuanRenderer.open(host).then(r => { window.__xuan = r; return r.agent && r.agent.version })
+</script></body></html>`
+
+async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true } = {}) {
+  for (const f of ['renderer.js', 'renderer.css', 'excalidraw.js', 'excalidraw.css', 'fonts']) {
+    if (!fs.existsSync(path.join(assetsDir, f))) throw new Error(`${path.join(assetsDir, f)} missing; run npm run build`)
+  }
+  const { chromium } = loadPlaywright()
+  let browser
+  try {
+    browser = await chromium.launch({ headless })
+  } catch (error) {
+    try {
+      browser = await chromium.launch({ headless, channel: 'chrome' })
+    } catch {
+      throw error
+    }
+  }
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US' })
+  const shim = hostShim()
+  const errors = []
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.origin !== ORIGIN) return route.abort()
+    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '')
+    if (!rel) return route.fulfill({ body: PAGE, contentType: TYPES['.html'] })
+    if (rel === 'host-shim.js') return route.fulfill({ body: shim, contentType: TYPES['.js'] })
+    const file = path.resolve(assetsDir, rel)
+    if (!file.startsWith(path.resolve(assetsDir) + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' })
+    return route.fulfill({ body: fs.readFileSync(file), contentType: TYPES[path.extname(file)] ?? 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } })
+  })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => errors.push(String(e && e.stack ? e.stack : e)))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.goto(ORIGIN + '/')
+  const version = await page.evaluate(() => window.__xuanReady)
+  if (version !== 1) throw new Error(`renderer has no agent core (agent.version = ${version})`)
+
+  const call = (fn, ...args) => page.evaluate(fn, args)
+  return {
+    page,
+    errors,
+    edit: (scene, req) => call(([s, r]) => window.__xuan.agent.edit(s, r), scene, req),
+    render: (scene, opts) => call(([s, o]) => window.__xuan.agent.render(s, o), scene, opts ?? {}),
+    check: (scene, onlyIds) => call(([s, ids]) => window.__xuan.agent.check(s, ids), scene, onlyIds ?? null),
+    fonts: () => page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family, status: f.status }))),
+    async mountCanvas(scene, opts = {}) {
+      await call(([s, o]) => new Promise((resolve) => {
+        const H = window.__xuanHostShim
+        const settings = { gridH: 0, gridV: 0, paper: null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0 }
+        window.__applier = null
+        window.__readScene = null
+        window.__sentToAgent = []
+        if (window.__canvasRoot) window.__canvasRoot.unmount()
+        const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
+        root.render(H.React.createElement(window.__xuan.Canvas, {
+          initialData: s, theme: 'light', langCode: 'en', settings, onSettings() {},
+          ...(o.viewport ? { initialViewport: o.viewport } : {}),
+          ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
+          onSceneChange(read) { window.__readScene = read },
+          registerApplier(fn) { window.__applier = fn; resolve(); return () => { window.__applier = null } },
+        }))
+      }), scene, opts)
+      await page.waitForFunction(() => !!document.querySelector('.excalidraw canvas'))
+    },
+    applyRemote: (scene, opts) => call(([s, o]) => window.__applier(s, o || undefined), scene, opts ?? null),
+    canvasScene: () => page.evaluate(() => (window.__readScene ? JSON.parse(window.__readScene()) : null)),
+    async undo() {
+      await page.locator('.excalidraw canvas').last().click({ position: { x: 1100, y: 700 } })
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+      await page.waitForTimeout(100)
+    },
+    close: () => browser.close(),
+  }
+}
+
+module.exports = { openAgentPage, ORIGIN }
