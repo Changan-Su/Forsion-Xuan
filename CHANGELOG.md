@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Canvas` accepts an optional `chrome` prop (`'full' | 'embed'`, default `'full'`, which keeps the current behaviour). `'embed'` is a slim shell for editing a board in place inside a note card: the host gets `data-chrome="embed"`, and the tool island shows only Selection, Shape, Line, Draw, Text and Eraser plus a "More tools" button. That button expands the strip into the full three-segment layout and lights up when the current tool is not one of the six. The main menu, hint line, zoom island, view island (including full screen) and library button are hidden, while undo and redo stay. The board fits all content once on mount, with the same margins as `preview`, and does not refit when its size or content changes.
+
 ## 0.1.1
 
 - The top toolbar sits in the same rounded island as the bottom bars. The host's note-header strip no longer paints a square block over it.

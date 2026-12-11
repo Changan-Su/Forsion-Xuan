@@ -10,6 +10,7 @@ import { captureFileTools, changedFileTools, readToolSeed } from './fileTools'
 import { newPenState, usePenRestore } from './PenRow'
 import BoardToolbar, { LINE_MEMBERS, SHAPE_MEMBERS, activateTool, type LineMember, type ShapeMember, type ToolRefs } from './BoardToolbar'
 import PanelExtras from './PanelExtras'
+import EmbedToolbar from './EmbedToolbar'
 import { getToolbarLayout, isDefaultLayout, resetToolbarLayout, subscribeToolbarLayout } from './toolbarOrder'
 import { newBoardUi, sameBoardUi, type BoardUi } from './boardUi'
 import ViewIsland, { type ViewToggle } from './ViewIsland'
@@ -92,13 +93,14 @@ function isTextEntry(t: EventTarget | null): boolean {
 
 /** 无限画布的「适配全图」。引擎的 zoomToFit 按整块画布算,内容会顶进浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏
  *  下面(走查 P2-4)—— 先扣掉这几条带再适配。放大上限 2,同引擎(zoomToFitMaxLevel)。 */
-function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState): void {
+function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState, measure = true): void {
   // 用引擎自己的包围盒:elementBounds 只取 x + width,箭头 / 线的点往负方向走时会算错
   const [minX, minY, maxX, maxY] = getCommonBounds(a.getSceneElements())
   const hb = host.getBoundingClientRect()
   const k = hb.width ? st.width / hb.width : 1 // DOM 尺寸 → 画布 CSS px(宿主带 UI 缩放补偿时两者不同)
-  const tops = [...host.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
-  const foot = host.querySelector('.layer-ui__wrapper__footer-left')?.getBoundingClientRect()
+  // measure=false(嵌入外壳):不量界面、直接用下面的缺省边距 = preview 量到的值(它的界面整个藏着),两边适配出同一个视口
+  const tops = measure ? [...host.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height) : []
+  const foot = measure ? host.querySelector('.layer-ui__wrapper__footer-left')?.getBoundingClientRect() : undefined
   const GAP = 16
   const top = (tops.length ? Math.max(...tops.map((r) => r.bottom)) - hb.top : 64) * k + GAP
   const bottom = (foot?.height ? hb.bottom - foot.top : 56) * k + GAP
@@ -220,6 +222,7 @@ export default function ExcalidrawCanvas({
   registerApplier,
   viewMode = false,
   preview = false,
+  chrome = 'full',
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
@@ -245,6 +248,9 @@ export default function ExcalidrawCanvas({
   const groupState = useRef(seed.group)
   const previousTools = useRef<Record<string, unknown> | null>(null)
   const toolRefs: ToolRefs = useMemo(() => ({ pen: penState, group: groupState }), [])
+  const embed = chrome === 'embed'
+  // 嵌入外壳「⋯」展开与否。放画布这里而不是工具岛里:工具岛 portal 进引擎 DOM,引擎重挂时会卸载重建(理由同上)
+  const [embedMore, setEmbedMore] = useState(false)
   // 我们自建的 UI 需要的那一小片 appState(为什么不是整份见 boardUi.ts)
   const [ui, setUi] = useState<BoardUi>(newBoardUi)
   // 最近一次按下的是不是鼠标(Pad 接了鼠标照旧给引擎原句)。还没按过 = 看设备的主指针。
@@ -354,11 +360,11 @@ export default function ExcalidrawCanvas({
   useEffect(() => setBoardSignalTheme(theme), [theme])
 
   /** 引擎的提示行只在第一次打开白板时出一次(12-11 方案 A):3 秒,淡出走 CSS(board.css),到点卸掉标记。
-   *  手机、Desk 磁贴、分享页不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
+   *  手机、Desk 磁贴、分享页、嵌入外壳(笔记里的白板卡片)不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
   const [hint, setHint] = useState(false)
   useEffect(() => {
     // 藏在后台标签里挂载的不算「出过」:那 3 秒没人看得见
-    if (!api || preview || viewMode || phone || hintShown || !hostRef.current?.offsetWidth) return
+    if (!api || preview || viewMode || phone || embed || hintShown || !hostRef.current?.offsetWidth) return
     hintShown = true
     try {
       if (localStorage.getItem(HINT_KEY)) return
@@ -372,7 +378,7 @@ export default function ExcalidrawCanvas({
       window.clearTimeout(id)
       setHint(false) // 中途换成手机档 / 卸载:计时器没了,标记也一起收
     }
-  }, [api, preview, viewMode, phone])
+  }, [api, preview, viewMode, phone, embed])
 
   // 合并按钮记住「最近用过的成员」。键盘直接按 r/d/o/a/l 也算 —— 所以只能盯 appState,不能只在点击时记。
   useEffect(() => {
@@ -586,8 +592,9 @@ export default function ExcalidrawCanvas({
       const [minX, minY, maxX, maxY] = getCommonBounds(els)
       const page = pageRect(settings, pageRange(settings, b).min)
       // Desk 磁贴要整张(纸张模式也不止第一页),按全部内容适配。
-      if (preview) {
-        if (els.length) fitInsets(a, host, st)
+      // 嵌入外壳挂载那一刻同样适配一次(从预览卡切过来画面不跳);之后不像 preview 那样反复重适配(下面那条 effect 只认 preview)。
+      if (preview || embed) {
+        if (els.length) fitInsets(a, host, st, !embed)
         return
       }
       const imported = (initialData as ExcalidrawInitialDataState).appState
@@ -603,7 +610,7 @@ export default function ExcalidrawCanvas({
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [settings, initialViewport, initialData, preview],
+    [settings, initialViewport, initialData, preview, embed],
   )
 
   // Desk 磁贴(preview):缩略图永远是整张 —— 磁贴尺寸变了、或者远端改动让内容范围变了,就重新适配一次。
@@ -689,6 +696,15 @@ export default function ExcalidrawCanvas({
     return () => ro.disconnect()
   }, [api, layout, clampView, syncZoom, tryFit])
 
+  // 嵌入外壳:宿主宽度交给 CSS(--amx-embed-w),窄卡片里展开的完整工具条折行,「⋯」不会被挤出卡片(board.css 末尾)
+  useEffect(() => {
+    const el = hostRef.current
+    if (!embed || !el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => el.style.setProperty('--amx-embed-w', `${el.clientWidth}px`))
+    ro.observe(el)
+    return () => { ro.disconnect(); el.style.removeProperty('--amx-embed-w') }
+  }, [embed])
+
   // Android 宽屏原生外壳下,菜单钮 + 工具岛挪进胶囊那一排(base.css ⑦,方案 A2)。三档全按几何算,不量溢出 ——
   // 标题胶囊的宽要原生走一趟才回来,量到的总是上一拍的:
   //   · capMax = 一排按最小间距排满时标题胶囊最多占多宽(12 + 胶囊 + 8 + 菜单钮 + 8 + 工具岛 + 8 + 右胶囊 + 12 = 白板宽),
@@ -744,6 +760,7 @@ export default function ExcalidrawCanvas({
     // data-touch-hint:提示条此刻是「怎么平移画布」、而手上不是鼠标 → 换成触屏说法(amadeus-host.css)。
     <div
       className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
+      data-chrome={embed ? 'embed' : undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
@@ -853,7 +870,7 @@ export default function ExcalidrawCanvas({
               <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} />
           </MainMenu.ItemCustom>
         </MainMenu>
-        {!viewMode && !phone && (
+        {!viewMode && !phone && !embed && (
           <Footer>
             <ViewIsland
               ui={ui}
@@ -878,7 +895,9 @@ export default function ExcalidrawCanvas({
         )}
       {/* 自建工具胶囊。塞进引擎那张已经定好位的 Island(`.App-toolbar`)里,它自己的按钮用 CSS 藏掉 ——
           定位/圆角/投影/HintViewer 全部白捡。引擎的工具栏为什么不能直接改:见 BoardToolbar.tsx。 */}
-      {toolbarAnchor && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && !embed && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && embed &&
+        createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
       {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
       {panelAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, panelAnchor)}
       {layerHost &&
