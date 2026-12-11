@@ -12,6 +12,9 @@
 export type BoardUiMode = 'full' | 'compact'
 
 const KEY = 'amx.boardUiMode'
+/** 同窗口通知(插件设置页 main.js 改完派发;detail = 新值)。`storage` 事件只在**别的** document 里触发,
+ *  设置页和画布同在一个窗口,不靠这条就要等下次重开白板才变形。 */
+export const BOARD_UI_MODE_EVENT = 'xuan:board-ui-mode'
 const subs = new Set<() => void>()
 const MODES: BoardUiMode[] = ['full', 'compact']
 
@@ -40,6 +43,8 @@ export const setBoardUiMode = (v: BoardUiMode): void => {
     /* 存不下就只活在本次会话 */
   }
   for (const f of subs) f()
+  // 嵌入卡的菜单里还能改(那里没有宿主外壳):开着的设置页跟着变
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(BOARD_UI_MODE_EVENT, { detail: v }))
 }
 
 export const subscribeBoardUiMode = (f: () => void): (() => void) => {
@@ -54,6 +59,15 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY) return
     mem = null
+    for (const f of subs) f()
+  })
+  // 同窗口:设置页写完 localStorage 派发这条。detail 带着新值 —— 存不下时 storage 里还是旧值,
+  // 只作废内存态会读回旧值;认不出的值就作废、回落去读 storage。
+  window.addEventListener(BOARD_UI_MODE_EVENT, (e) => {
+    const v = (e as CustomEvent<unknown>).detail
+    const next = typeof v === 'string' && (MODES as string[]).includes(v) ? (v as BoardUiMode) : null
+    if (next !== null && next === mem) return // 自己 setBoardUiMode 派发的回声
+    mem = next
     for (const f of subs) f()
   })
 }

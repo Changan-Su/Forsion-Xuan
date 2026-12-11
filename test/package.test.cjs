@@ -20,7 +20,23 @@ test('the package contains the patched engine, styles and offline font files', (
   const engine = read('assets/excalidraw.js')
   assert.ok(engine.includes('globalThis.__forsionPenPatch=5;'))
   assert.ok(engine.includes('globalThis.__forsionTextPatch=1;'))
+  assert.ok(engine.includes('globalThis.__forsionShellPatch=2;'))
   assert.ok(read('assets/renderer.css').includes('.amx-'))
   assert.ok(read('assets/excalidraw.css').includes('.excalidraw'))
   assert.ok(fs.readdirSync(path.join(root, 'assets/fonts/Excalifont')).some(n => n.endsWith('.woff2')))
+})
+
+/** 压缩包是长行:按子串数次数(grep -c 数的是行)。 */
+const count = (src, needle) => src.split(needle).length - 1
+
+test('the shell patch lands exactly once at each hook', () => {
+  const engine = read('assets/excalidraw.js')
+  // api 句柄:动作 / 流程图 / 改字 / 插入 / 素材库
+  assert.equal(count(engine, ',__forsionShell:{key:this,run:(n,v)=>'), 1)
+  assert.equal(count(engine, 'flow:e=>this.flowchart.handleKeyEvent(e)'), 1)
+  // 右栏属性:宿主给了容器才 portal,原式改名 __fsJ 留作退路
+  assert.equal(count(engine, 'globalThis.__forsionBoardProps?.(E)'), 1)
+  assert.equal(count(engine, '__fsJ=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions"'), 1)
+  assert.equal(count(engine, ',J=()=>(0,MA.jsx)(aB,{heading:"selectedShapeActions"'), 0)
+  assert.equal(read('assets/.version').endsWith('+shell2'), true)
 })

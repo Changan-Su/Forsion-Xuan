@@ -5,11 +5,17 @@
  *
  *  三段 = 两条分隔竖线。**只有中段有数字快捷键**,按位置从左到右 1..9、第 10 个 0;
  *  拖动会改快捷键,这是用户明确要的语义。顺序存在 toolbarOrder.ts(全局,localStorage)。
+ *  键位不再画成按钮右下的数字角标(12-11 方案 A),写进悬停提示:「矩形 R · 2」= 名字 + 字母键 + 数字键。
+ *  按钮上的 `data-digit` / `aria-keyshortcuts` 是给仪器和读屏的稳定钩子。
+ *
+ *  选中底是一块滑块(.amx-tool-thumb),不画在按钮上:切工具时左右两条边各自滑过去、后沿晚出发
+ *  (照侧栏分段胶囊 .t2s-vaultseg-thumb 那套,--seg-edge-duration / --seg-edge-lag)。锁是开关不是工具,
+ *  它的选中底照旧画在自己身上,滑块只跟当前工具。
  *
  *  ⚠️ 数字键必须在 **window 捕获阶段**截下(见 ExcalidrawCanvas 的 useDigitKeys):引擎自己也绑了
  *     1..0,不 stopImmediatePropagation 就会两边都动,表现是「按 2 跳到别的工具」。
  */
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowRight,
   Circle,
@@ -38,6 +44,7 @@ import {
   type ToolbarLayout,
 } from './toolbarOrder'
 import { registerMessages, translate, useI18n } from '@xuan/host'
+import { TOOL_LETTERS } from './toolKeys'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import type { BoardUi } from './boardUi'
 
@@ -92,7 +99,7 @@ export type ToolRefs = {
 
 /** 存**键**不存文案:模块作用域的文案字面量会在加载时冻住,切语言不更新(见 SHAPE_LABELS 注释)。
  *  真正的文案在渲染时用 `t(LABEL_KEYS[id])` 求。 */
-const LABEL_KEYS: Record<ToolId, string> = {
+export const LABEL_KEYS: Record<ToolId, string> = {
   lock: 'boardtoolbar.toolLock',
   hand: 'boardtoolbar.toolHand',
   selection: 'boardtoolbar.toolSelection',
@@ -137,7 +144,21 @@ export function activateTool(id: ToolId, api: ExcalidrawImperativeAPI, refs: Too
   }
 }
 
-function iconOf(id: ToolId, g: GroupState): typeof Square {
+/** 这颗按钮此刻代表的字母键(合并按钮按当前成员;荧光笔没有字母键)。 */
+function letterOf(id: ToolId, g: GroupState): string | null {
+  const member = id === 'shape' ? g.shape : id === 'line' ? g.line : id
+  return (TOOL_LETTERS as Record<string, string>)[member] ?? null
+}
+
+/** 悬停提示「矩形 R · 2」= 名字 + 字母键 + 数字键,和按钮上的 aria-keyshortcuts 同源。
+ *  合并按钮的提示写当前成员,读屏名(label)照旧是这颗按钮本身(「形状」)。工具条和嵌入精简条(EmbedToolbar)共用。 */
+export function toolHint(id: ToolId, g: GroupState, digit: string | null, label: string): { title: string; keys: string[] } {
+  const name = id === 'shape' ? SHAPE_LABELS[g.shape] : id === 'line' ? LINE_LABELS[g.line] : label
+  const keys = [letterOf(id, g), digit].filter(Boolean) as string[]
+  return { title: [name, keys.join(' · ')].filter(Boolean).join(' '), keys }
+}
+
+export function iconOf(id: ToolId, g: GroupState): typeof Square {
   switch (id) {
     case 'lock':
       return Lock
@@ -164,7 +185,7 @@ function iconOf(id: ToolId, g: GroupState): typeof Square {
   }
 }
 
-function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
+export function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
   const t = ui.tool
   switch (id) {
     case 'lock':
@@ -184,14 +205,77 @@ function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
 
 const SEGS: Segment[] = ['left', 'mid', 'right']
 
+/** 选中底滑块的落点。每次渲染后量一次当前工具那颗按钮(锁除外),只在位置真变了才写,
+ *  按两条边(left / right)定位 —— 别改成 width:三者同时有值时 right 被忽略,后沿就不动了。
+ *  - 第一次出现 / 引擎重挂了锚点(整条工具岛重建)/ 拖动排序中:不过渡,直接到位(data-snap)。
+ *  - 往右走写 data-dir=r(左沿晚出发),往左走写 l;CSS 那边按它挑哪条边延迟。
+ *  量 offsetLeft 而不是 getBoundingClientRect:后者带着宿主的界面缩放补偿,前者是本地 px。
+ *  上下两条边也按按钮写(top / bottom):嵌入外壳的窄卡片里工具条会折成几行,只写左右的话滑块会竖着贯穿所有行;
+ *  换了行就直接到位,不横着滑。单行时按钮顶天立地,写出来的就是 0 / 0,和原来一样。 */
+export function useToolThumb(rootRef: React.RefObject<HTMLDivElement | null>, thumbRef: React.RefObject<HTMLSpanElement | null>, ready: boolean): void {
+  const last = useRef<{ l: number; r: number; t: number; b: number; w: number } | null>(null)
+  const place = (force = false): void => {
+    const root = rootRef.current
+    const thumb = thumbRef.current
+    if (!root || !thumb) return
+    const btn = root.querySelector<HTMLElement>('[data-tool][data-on]:not([data-tool="lock"])')
+    if (!btn) {
+      thumb.hidden = true
+      last.current = null
+      return
+    }
+    const w = root.clientWidth
+    const l = btn.offsetLeft
+    const r = w - (btn.offsetLeft + btn.offsetWidth)
+    const t = btn.offsetTop
+    const b = root.clientHeight - (btn.offsetTop + btn.offsetHeight)
+    const prev = last.current
+    if (!force && prev && prev.l === l && prev.r === r && prev.t === t && prev.b === b && !thumb.hidden) return
+    const snap = force || !prev || thumb.hidden || root.hasAttribute('data-dragging') || prev.t !== t
+    thumb.hidden = false
+    if (snap) thumb.setAttribute('data-snap', '')
+    else thumb.dataset.dir = l > prev.l ? 'r' : 'l'
+    thumb.style.left = `${l}px`
+    thumb.style.right = `${r}px`
+    thumb.style.top = `${t}px`
+    thumb.style.bottom = `${b}px`
+    last.current = { l, r, t, b, w }
+    // 到位之后再把过渡还回去:强制一次样式计算,下一次挪动才有动画
+    if (snap) {
+      void thumb.offsetWidth
+      thumb.removeAttribute('data-snap')
+    }
+  }
+  const placeRef = useRef(place)
+  placeRef.current = place
+  useLayoutEffect(() => place())
+  // 宽度变了(字体晚到、合并按钮换了图标)直接到位,不滑。observe 时那一次回调宽度没变,不动 —— 否则会打断正在滑的那一下。
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const ro = new ResizeObserver(() => {
+      if (last.current && last.current.w !== root.clientWidth) placeRef.current(true)
+    })
+    ro.observe(root)
+    return () => ro.disconnect()
+  }, [rootRef, ready])
+}
+
 export default function BoardToolbar({
   api,
   ui,
   refs,
+  trailing,
+  reorder = true,
 }: {
   api: ExcalidrawImperativeAPI | null
   ui: BoardUi
   refs: ToolRefs
+  /** 接在三段后面、同一条里的附加件(嵌入外壳的「⋯」,见 EmbedToolbar)。不属于任何段,不参与拖动排序。 */
+  trailing?: React.ReactNode
+  /** false = 不能拖动排序(点按照旧)。嵌入外壳的展开态传 false:窄卡片里这条会折行,落点只按 x 算会掉进上一行的段,
+   *  而顺序是全局的(toolbarOrder),排错了整页白板的数字键也跟着变。排序去整页白板里做。 */
+  reorder?: boolean
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const saved = useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout)
@@ -200,7 +284,9 @@ export default function BoardToolbar({
   const [drag, setDrag] = useState<{ id: ToolId; layout: ToolbarLayout } | null>(null)
   const start = useRef<{ x: number; y: number; id: ToolId; moved: boolean } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const thumbRef = useRef<HTMLSpanElement>(null)
   const layout = drag?.layout ?? saved
+  useToolThumb(rootRef, thumbRef, !!api)
 
   if (!api) return null
   const g = refs.group.current
@@ -243,7 +329,7 @@ export default function BoardToolbar({
   }
 
   const onDown = (e: React.PointerEvent<HTMLButtonElement>, id: ToolId): void => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || !reorder) return
     start.current = { x: e.clientX, y: e.clientY, id, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
@@ -281,6 +367,7 @@ export default function BoardToolbar({
 
   return (
     <div className="amx-toolbar" ref={rootRef} data-dragging={drag ? '' : undefined}>
+      <span className="amx-tool-thumb" ref={thumbRef} aria-hidden />
       {SEGS.map((seg, si) => (
         <div key={seg} className="amx-toolbar-seg" data-seg={seg}>
           {si > 0 && <span className="amx-toolbar-sep" aria-hidden />}
@@ -289,6 +376,7 @@ export default function BoardToolbar({
             const on = isActive(id, ui, pen)
             const digit = seg === 'mid' ? digitFor(i) : null
             const label = t(LABEL_KEYS[id])
+            const { title, keys } = toolHint(id, g, digit, label)
             return (
               <button
                 key={id}
@@ -296,9 +384,11 @@ export default function BoardToolbar({
                 data-tool={id}
                 data-on={on || undefined}
                 data-drag={drag?.id === id || undefined}
+                data-digit={digit ?? undefined}
                 className="amx-tool"
-                title={digit ? `${label} — ${digit}` : label}
+                title={title}
                 aria-label={label}
+                aria-keyshortcuts={keys.join(' ') || undefined}
                 aria-pressed={on}
                 onPointerDown={(e) => onDown(e, id)}
                 onPointerMove={onMove}
@@ -311,12 +401,12 @@ export default function BoardToolbar({
                 }}
               >
                 <Icon size={17} />
-                {digit && <span className="amx-tool-key">{digit}</span>}
               </button>
             )
           })}
         </div>
       ))}
+      {trailing}
     </div>
   )
 }

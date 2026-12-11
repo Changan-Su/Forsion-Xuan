@@ -7,9 +7,9 @@
    ⚠️ 挂在 data-viewmode(= appState.viewModeEnabled)上,别挂 .excalidraw--view-mode:引擎选「链接到元素」时也加那个类,撤销岛却还在。 */
 .amx-boardhost .excalidraw .amx-viewisle-wrap[data-viewmode] { margin-inline-start: calc(8px + 0.6em + 2 * var(--lg-button-size, 2.25rem)); }
 /* 禅模式:引擎把整条 footer 平移出画面,但按钮仍可聚焦 —— Tab 到它会把画布的 overflow 容器滚上去、露出下面的 App。
-   滑完再藏(visibility 晚 0.5s 翻,同工具岛那条),退出时立刻可见。 */
+   滑完再藏(visibility 晚一拍翻,同工具岛那条 —— board.css 禅模式 ③ 把滑出改成了 200ms),退出时立刻可见。 */
 .amx-boardhost .excalidraw .footer-center .amx-viewisle-wrap { transition: visibility 0s; }
-.amx-boardhost .excalidraw .footer-center.layer-ui__wrapper__footer-left--transition-bottom .amx-viewisle-wrap { visibility: hidden; transition: visibility 0s linear 0.5s; }
+.amx-boardhost .excalidraw .footer-center.layer-ui__wrapper__footer-left--transition-bottom .amx-viewisle-wrap { visibility: hidden; transition: visibility 0s linear var(--collapse-duration, 200ms); }
 .amx-boardhost .excalidraw .amx-viewisle {
   display: flex;
   border-radius: var(--border-radius-lg);

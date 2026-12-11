@@ -10,19 +10,29 @@ import { captureFileTools, changedFileTools, readToolSeed } from './fileTools'
 import { newPenState, usePenRestore } from './PenRow'
 import BoardToolbar, { LINE_MEMBERS, SHAPE_MEMBERS, activateTool, type LineMember, type ShapeMember, type ToolRefs } from './BoardToolbar'
 import PanelExtras from './PanelExtras'
+import EmbedToolbar from './EmbedToolbar'
 import { getToolbarLayout, isDefaultLayout, resetToolbarLayout, subscribeToolbarLayout } from './toolbarOrder'
 import { newBoardUi, sameBoardUi, type BoardUi } from './boardUi'
 import ViewIsland, { type ViewToggle } from './ViewIsland'
 import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
-import { Eye, Grid3x3, Keyboard, Magnet } from 'lucide-react'
+import { ClipboardCopy, Eye, Grid3x3, Keyboard, Layers, Magnet } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
+import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
+import { setBoardSignalTheme } from './signal'
+import { PAPER_BACKGROUND } from './paper'
+import { runAfterMenuCloses, shellEngine } from './shell/engine'
+import { useBoardShell } from './shell/useBoardShell'
+import LibraryPanel, { LibraryFeed } from './shell/LibraryPanel'
+import FloatBar from './shell/FloatBar'
+import PlusHandles from './shell/PlusHandles'
+import './shell/shell.css'
 import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { UI_ZOOM_EVENT, useNativeChromeExtras } from '@xuan/host'
+import { OverlayAt, SelectionBar, UI_ZOOM_EVENT, useNativeChromeExtras } from '@xuan/host'
 import type { ObsidianResetCustomPenState } from '@excalidraw/excalidraw/obsidianTypes'
 import type { AppState, ExcalidrawInitialDataState, ExcalidrawImperativeAPI, BinaryFileData } from '@excalidraw/excalidraw/types'
 import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
@@ -59,9 +69,16 @@ registerMessages({
   'excalicanvas.allBoards': { zh: '所有白板', en: 'All boards' },
   'excalicanvas.toolbar': { zh: '工具栏', en: 'Toolbar' },
   'excalicanvas.resetOrder': { zh: '恢复默认顺序', en: 'Reset to default order' },
+  'excalicanvas.copyPng': { zh: '复制为 PNG', en: 'Copy as PNG' },
+  'excalicanvas.paperBg': { zh: '画布跟纸面', en: 'Canvas matches paper' },
+  'excalicanvas.propsEmpty': { zh: '选中对象或选一个画图工具后在这里改属性', en: 'Select something or pick a drawing tool to edit its properties here' },
   // 引擎那句(hints.canvasPanning)教的是鼠标中键 / 空格拖动;触屏上换这句(见 data-touch-hint)
   'excalicanvas.panHintTouch': { zh: '双指拖动或捏合，移动和缩放画布', en: 'Drag or pinch with two fingers to move and zoom' },
 })
+
+/** 提示行出过没有(本机)。hintShown = 本窗口已经出过 / 正在出,别的画布不再出。 */
+const HINT_KEY = 'amx.boardHintSeen'
+let hintShown = false
 
 /** 线距小于这个屏幕像素就不画:再密就是一片糊(excalidraw 自带网格同款下限)。 */
 const MIN_VISIBLE_PX = 4
@@ -86,12 +103,13 @@ function isTextEntry(t: EventTarget | null): boolean {
   return t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable
 }
 
-/** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。 */
-function safeArea(host: HTMLElement, st: AppState): Area | null {
+/** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。
+ *  measure=false(嵌入外壳):不量界面、直接用下面的缺省边距 = preview 量到的值(它的界面整个藏着),两边适配出同一个视口。 */
+function safeArea(host: HTMLElement, st: AppState, measure = true): Area | null {
   const hb = host.getBoundingClientRect()
   const k = hb.width ? st.width / hb.width : 1 // DOM 尺寸 → 画布 CSS px(宿主带 UI 缩放补偿时两者不同)
-  const tops = [...host.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
-  const foot = host.querySelector('.layer-ui__wrapper__footer-left')?.getBoundingClientRect()
+  const tops = measure ? [...host.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height) : []
+  const foot = measure ? host.querySelector('.layer-ui__wrapper__footer-left')?.getBoundingClientRect() : undefined
   const GAP = 16
   const top = (tops.length ? Math.max(...tops.map((r) => r.bottom)) - hb.top : 64) * k + GAP
   const bottom = (foot?.height ? hb.bottom - foot.top : 56) * k + GAP
@@ -103,10 +121,10 @@ function safeArea(host: HTMLElement, st: AppState): Area | null {
 
 /** 无限画布的「适配全图」。引擎的 zoomToFit 按整块画布算,内容会顶进浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏
  *  下面(走查 P2-4)—— 先扣掉这几条带再适配。放大上限 2,同引擎(zoomToFitMaxLevel)。 */
-function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState): void {
+function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState, measure = true): void {
   // 用引擎自己的包围盒:elementBounds 只取 x + width,箭头 / 线的点往负方向走时会算错
   const [minX, minY, maxX, maxY] = getCommonBounds(a.getSceneElements())
-  const area = safeArea(host, st)
+  const area = safeArea(host, st, measure)
   if (!area) return void a.zoomToFit()
   const zoom = clampNum(Math.min(area.width / Math.max(1, maxX - minX), area.height / Math.max(1, maxY - minY)), 0.1, 2)
   a.updateScene({
@@ -167,6 +185,8 @@ function useBoardPortalRoots(zoom: string): void {
     // ⚠️ 引擎那个 hook 每次主题/形态变化都 `el.className = ""` 再重新加一遍类 —— 只打一次标记
     //    会被它抹掉(表现:切一次深浅色,弹层的皮就掉回引擎原样)。所以每个根还要单独盯 class。
     const watched = new Map<HTMLElement, MutationObserver>()
+    // 弹层退场替身(menuMotion.ts):Radix 弹层关掉时,它的定位包装层从这个根上被摘掉
+    const ghosts = new Map<HTMLElement, () => void>()
     const mark = (el: HTMLElement): void => {
       if (!el.classList.contains('amx-board-portal')) el.classList.add('amx-board-portal')
       if (el.style.zoom !== zoom) el.style.zoom = zoom
@@ -174,13 +194,16 @@ function useBoardPortalRoots(zoom: string): void {
     const tag = (n: Node): void => {
       if (!(n instanceof HTMLElement) || !n.classList.contains('excalidraw')) return
       if (n.closest('.amx-boardhost')) return // 画布本体,不是弹层
+      if (n.hasAttribute('data-amx-exit')) return // 退场替身(menuMotion.ts),播完自己删
       mark(n)
       if (watched.has(n)) return
       const ob = new MutationObserver(() => mark(n))
       ob.observe(n, { attributes: true, attributeFilter: ['class', 'style'] })
       watched.set(n, ob)
+      ghosts.set(n, ghostOnRemove(n, isRadixPopper))
     }
     for (const el of [...document.body.children]) tag(el)
+    const releaseBody = retainBodyGhosts()
     const mo = new MutationObserver((recs) => {
       for (const r of recs) {
         for (const n of r.addedNodes) tag(n)
@@ -188,6 +211,8 @@ function useBoardPortalRoots(zoom: string): void {
           if (n instanceof HTMLElement && watched.has(n)) {
             watched.get(n)?.disconnect()
             watched.delete(n)
+            ghosts.get(n)?.()
+            ghosts.delete(n)
           }
         }
       }
@@ -196,6 +221,8 @@ function useBoardPortalRoots(zoom: string): void {
     return () => {
       mo.disconnect()
       for (const ob of watched.values()) ob.disconnect()
+      for (const off of ghosts.values()) off()
+      releaseBody()
     }
   }, [zoom])
 }
@@ -214,6 +241,9 @@ export default function ExcalidrawCanvas({
   registerApplier,
   viewMode = false,
   preview = false,
+  chrome = 'full',
+  registerShell,
+  onRequestProps,
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
@@ -239,6 +269,9 @@ export default function ExcalidrawCanvas({
   const groupState = useRef(seed.group)
   const previousTools = useRef<Record<string, unknown> | null>(null)
   const toolRefs: ToolRefs = useMemo(() => ({ pen: penState, group: groupState }), [])
+  const embed = chrome === 'embed'
+  // 嵌入外壳「⋯」展开与否。放画布这里而不是工具岛里:工具岛 portal 进引擎 DOM,引擎重挂时会卸载重建(理由同上)
+  const [embedMore, setEmbedMore] = useState(false)
   // 我们自建的 UI 需要的那一小片 appState(为什么不是整份见 boardUi.ts)
   const [ui, setUi] = useState<BoardUi>(newBoardUi)
   // 最近一次按下的是不是鼠标(Pad 接了鼠标照旧给引擎原句)。还没按过 = 看设备的主指针。
@@ -338,11 +371,50 @@ export default function ExcalidrawCanvas({
       window.removeEventListener('keydown', onKey)
     }
   }, [full])
+  // 进 / 出全屏:全屏里「⋯」开的左侧面板(data-leftprops)不带出来,出全屏后「⋯」照旧开右栏
+  useEffect(() => {
+    hostRef.current?.removeAttribute('data-leftprops')
+  }, [full])
   // 卸载(关标签 / 切 Space)时还在全屏 → 把窗口也放回来
   useEffect(() => () => {
     if (fullRef.current && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
+  /** 宿主外壳(方案 B + D)总开关:浮条、四边「+」、菜单 / 素材库交给宿主都看它。手机档 / Desk 磁贴 / 只读分享页不接。
+   *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
+  const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
+  const [feed] = useState(() => new LibraryFeed())
+  const { propsRoot, propsSlot, libs } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, full })
+  // 右栏属性面板里也要笔排 / 形状 / 线切换(第二个锚点,各 portal 一份)
+  const propsAnchor = useEngineAnchor(propsSlot, '.Island > .selected-shape-actions', 'amx-panel-slot')
+  /** 画布底色此刻是不是「跟纸面」(transparent):外壳菜单里那一项打勾。setState 同值不重渲。 */
+  const [paperBg, setPaperBg] = useState(false)
+  // 浮条要宿主的两件部件 + 引擎外壳补丁;缺一样就不出,选中后左侧引擎面板照旧出
+  const floatBar = shellUi && !!OverlayAt && !!SelectionBar && !!shellEngine(api)
+
+  // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
+  useEffect(() => setBoardSignalTheme(theme), [theme])
+
+  /** 引擎的提示行只在第一次打开白板时出一次(12-11 方案 A):3 秒,淡出走 CSS(board.css),到点卸掉标记。
+   *  手机、Desk 磁贴、分享页、嵌入外壳(笔记里的白板卡片)不出。记在本机(和面板形态同一种存法:写不进去就只活在本次会话)。 */
+  const [hint, setHint] = useState(false)
+  useEffect(() => {
+    // 藏在后台标签里挂载的不算「出过」:那 3 秒没人看得见
+    if (!api || preview || viewMode || phone || embed || hintShown || !hostRef.current?.offsetWidth) return
+    hintShown = true
+    try {
+      if (localStorage.getItem(HINT_KEY)) return
+      localStorage.setItem(HINT_KEY, '1')
+    } catch {
+      /* 存不下:本次会话内也只出这一次(hintShown) */
+    }
+    setHint(true)
+    const id = window.setTimeout(() => setHint(false), 3000)
+    return () => {
+      window.clearTimeout(id)
+      setHint(false) // 中途换成手机档 / 卸载:计时器没了,标记也一起收
+    }
+  }, [api, preview, viewMode, phone, embed])
 
   // 合并按钮记住「最近用过的成员」。键盘直接按 r/d/o/a/l 也算 —— 所以只能盯 appState,不能只在点击时记。
   useEffect(() => {
@@ -392,7 +464,7 @@ export default function ExcalidrawCanvas({
       const boxOf = (e: unknown): Box => getCommonBounds([e as OrderedExcalidrawElement]) as Box
       const whole: Area = { left: 0, top: 0, width: st.width, height: st.height }
       const added = agentFitTargets(before as unknown as OrderedExcalidrawElement[], after, sceneBoxOf(whole, cam), boxOf)
-      const area = added && safeArea(host, st)
+      const area = added && safeArea(host, st, !embed)
       const next = area && fitCamera(getCommonBounds(added) as Box, area, cam)
       if (!next) return
       api.updateScene({
@@ -400,7 +472,7 @@ export default function ExcalidrawCanvas({
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [api, preview, viewMode],
+    [api, preview, viewMode, embed],
   )
 
   useEffect(() => {
@@ -440,7 +512,10 @@ export default function ExcalidrawCanvas({
     el.insertBefore(node, el.firstChild)
     setLayerHost(node)
     setRoot(el)
+    // 右键菜单关掉时整块 .context-menu-popover 从画布根上被摘掉 → 原位留退场替身(menuMotion.ts)
+    const offGhosts = ghostOnRemove(el as HTMLElement, isContextMenu)
     return () => {
+      offGhosts()
       node.remove()
       setLayerHost(null)
       setRoot(null)
@@ -581,8 +656,9 @@ export default function ExcalidrawCanvas({
       const [minX, minY, maxX, maxY] = getCommonBounds(els)
       const page = pageRect(settings, pageRange(settings, b).min)
       // Desk 磁贴要整张(纸张模式也不止第一页),按全部内容适配。
-      if (preview) {
-        if (els.length) fitInsets(a, host, st)
+      // 嵌入外壳挂载那一刻同样适配一次(从预览卡切过来画面不跳);之后不像 preview 那样反复重适配(下面那条 effect 只认 preview)。
+      if (preview || embed) {
+        if (els.length) fitInsets(a, host, st, !embed)
         return
       }
       const imported = (initialData as ExcalidrawInitialDataState).appState
@@ -598,7 +674,7 @@ export default function ExcalidrawCanvas({
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [settings, initialViewport, initialData, preview],
+    [settings, initialViewport, initialData, preview, embed],
   )
 
   // Desk 磁贴(preview):缩略图永远是整张 —— 磁贴尺寸变了、或者远端改动让内容范围变了,就重新适配一次。
@@ -684,6 +760,15 @@ export default function ExcalidrawCanvas({
     return () => ro.disconnect()
   }, [api, layout, clampView, syncZoom, tryFit])
 
+  // 嵌入外壳:宿主宽度交给 CSS(--amx-embed-w),窄卡片里展开的完整工具条折行,「⋯」不会被挤出卡片(board.css 末尾)
+  useEffect(() => {
+    const el = hostRef.current
+    if (!embed || !el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => el.style.setProperty('--amx-embed-w', `${el.clientWidth}px`))
+    ro.observe(el)
+    return () => { ro.disconnect(); el.style.removeProperty('--amx-embed-w') }
+  }, [embed])
+
   // Android 宽屏原生外壳下,菜单钮 + 工具岛挪进胶囊那一排(base.css ⑦,方案 A2)。三档全按几何算,不量溢出 ——
   // 标题胶囊的宽要原生走一趟才回来,量到的总是上一拍的:
   //   · capMax = 一排按最小间距排满时标题胶囊最多占多宽(12 + 胶囊 + 8 + 菜单钮 + 8 + 工具岛 + 8 + 右胶囊 + 12 = 白板宽),
@@ -738,7 +823,9 @@ export default function ExcalidrawCanvas({
     // data-nc-caps:Android 原生外壳往这里写两颗顶部胶囊的宽(mobile/src/nativeChrome.ts),宽屏时白板顶上那一排要绕开它们(base.css)。
     // data-touch-hint:提示条此刻是「怎么平移画布」、而手上不是鼠标 → 换成触屏说法(amadeus-host.css)。
     <div
-      className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps=""
+      className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
+      data-chrome={embed ? 'embed' : undefined}
+      data-shell={shellUi || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
@@ -765,6 +852,8 @@ export default function ExcalidrawCanvas({
         //    onScrollChange,否则一整趟平移里画布重画几十次而我们的层纹丝不动,内容就从纸和网格
         //    底下滑走(实测:25 次重画 / 0 次层更新)。这里保留一份是给 scrollToContent 之类
         //    「场景变了顺带动视口」的路径兜底,重复调用是幂等的。
+        // 素材库面板(外壳 B + D)读的是这一份:每块画布一份,不落盘
+        onLibraryChange={feed.set as never}
         onScrollChange={(scrollX, scrollY, zoom) => {
           const v = clampView({ scrollX, scrollY, zoom })
           layout(v)
@@ -777,6 +866,7 @@ export default function ExcalidrawCanvas({
             setKeysOpen(true)
           }
           syncRange(elements)
+          setPaperBg(appState.viewBackgroundColor === PAPER_BACKGROUND)
           const v = clampView(appState)
           layout(v)
           if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
@@ -819,6 +909,12 @@ export default function ExcalidrawCanvas({
             末尾接上本 App 的纸张/网格面板 —— 用户要它跟「画布背景」在同一处。 */}
         <MainMenu>
           <MainMenu.DefaultItems.SaveAsImage />
+          {/* 外壳菜单(宿主头行「⋯」开的):加「复制为 PNG」(引擎 copyAsPng,底色同导出,见 paper.ts) */}
+          {shellUi && (
+            <MainMenu.Item icon={<ClipboardCopy size={16} />} onSelect={() => api && runAfterMenuCloses(api, 'copyAsPng', () => alive.current)} data-board-copypng>
+              {t('excalicanvas.copyPng')}
+            </MainMenu.Item>
+          )}
           <MainMenu.DefaultItems.SearchMenu />
           {!phone && (
             <MainMenu.Item icon={<Keyboard size={16} />} shortcut="?" onSelect={() => setKeysOpen(true)} data-board-keys>
@@ -842,14 +938,27 @@ export default function ExcalidrawCanvas({
               <MainMenu.Separator />
             </>
           )}
-          <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />
+          {/* 外壳下主题由 App 统一下发,不给切换钮 */}
+          {!shellUi && <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />}
+          {/* 「画布背景」前面一项「跟纸面」(transparent,见 paper.ts);选了别的颜色就不勾 */}
+          {shellUi && (
+            <MainMenu.Item
+              icon={<Layers size={16} />}
+              selected={paperBg}
+              data-board-paperbg
+              onSelect={() => api?.updateScene({ appState: { viewBackgroundColor: PAPER_BACKGROUND }, captureUpdate: CaptureUpdateAction.IMMEDIATELY })}
+            >
+              {t('excalicanvas.paperBg')}
+            </MainMenu.Item>
+          )}
           <MainMenu.DefaultItems.ChangeCanvasBackground />
           <MainMenu.Separator />
           <MainMenu.ItemCustom>
-              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} />
+              {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
+              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
-        {!viewMode && !phone && (
+        {!viewMode && !phone && !embed && (
           <Footer>
             <ViewIsland
               ui={ui}
@@ -874,9 +983,29 @@ export default function ExcalidrawCanvas({
         )}
       {/* 自建工具胶囊。塞进引擎那张已经定好位的 Island(`.App-toolbar`)里,它自己的按钮用 CSS 藏掉 ——
           定位/圆角/投影/HintViewer 全部白捡。引擎的工具栏为什么不能直接改:见 BoardToolbar.tsx。 */}
-      {toolbarAnchor && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && !embed && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && embed &&
+        createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
       {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
       {panelAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, panelAnchor)}
+      {propsAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, propsAnchor)}
+      {/* 右栏属性的空态:没选中、选择工具时引擎不画面板(显隐门不动),容器是空的 → 这句话(CSS 按 :empty 显隐) */}
+      {propsRoot && createPortal(<p className="amx-props-empty">{t('excalicanvas.propsEmpty')}</p>, propsRoot)}
+      {/* 右栏「素材库」标签:宿主给的挂载点,从画布这棵树 portal 进去(吃得到宿主的界面语言,见 useBoardShell) */}
+      {api && libs.map((l) => createPortal(<LibraryPanel api={api} feed={feed} dark={theme === 'dark'} view={ui.view} />, l.el, l.key))}
+      {/* 选区浮条与四边「+」(外壳 B + D) */}
+      {floatBar && api && root && hostRef.current && (
+        <FloatBar
+          api={api}
+          root={root as HTMLElement}
+          host={hostRef.current}
+          parts={propsRoot ? [propsRoot, ...libs.map((l) => l.el)] : libs.map((l) => l.el)}
+          dark={theme === 'dark'}
+          // 全屏时白板盖住了宿主右栏:「⋯」改走画布左侧面板的开关(同没给 onRequestProps),出全屏恢复
+          onMore={(!full && onRequestProps) || (() => hostRef.current?.toggleAttribute('data-leftprops'))}
+        />
+      )}
+      {shellUi && api && root && shellEngine(api) && createPortal(<PlusHandles api={api} root={root as HTMLElement} />, root)}
       {layerHost &&
         createPortal(
           <>
@@ -954,11 +1083,13 @@ function BoardPanel({
   onSettings,
   uiMode,
   onUiMode,
+  showUiMode,
 }: {
   settings: BoardSettings
   onSettings: (patch: Partial<BoardSettings>) => void
   uiMode: BoardUiMode
   onUiMode: (v: BoardUiMode) => void
+  showUiMode: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const patch = onSettings
@@ -997,14 +1128,18 @@ function BoardPanel({
         </>
       )}
       {/* 网格的设置 2026-10-17 搬去了底部视图岛的网格浮层(方案 A),这里只剩纸张与面板形态 */}
-      <div className="amx-bs-h">{t('excalicanvas.uiMode')} <span className="amx-bs-note">{t('excalicanvas.allBoards')}</span></div>
-      <div className="amx-bs-row">
-        {UI_MODES.map((m) => (
-          <button key={m.id} className="amx-bs-chip" data-on={uiMode === m.id || undefined} onClick={() => onUiMode(m.id)}>
-            {t(m.labelKey)}
-          </button>
-        ))}
-      </div>
+      {showUiMode && (
+        <>
+          <div className="amx-bs-h">{t('excalicanvas.uiMode')} <span className="amx-bs-note">{t('excalicanvas.allBoards')}</span></div>
+          <div className="amx-bs-row">
+            {UI_MODES.map((m) => (
+              <button key={m.id} className="amx-bs-chip" data-on={uiMode === m.id || undefined} onClick={() => onUiMode(m.id)}>
+                {t(m.labelKey)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <ToolbarResetRow />
     </div>
   )
