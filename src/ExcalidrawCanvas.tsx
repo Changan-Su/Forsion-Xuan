@@ -362,6 +362,10 @@ export default function ExcalidrawCanvas({
       window.removeEventListener('keydown', onKey)
     }
   }, [full])
+  // 进 / 出全屏:全屏里「⋯」开的左侧面板(data-leftprops)不带出来,出全屏后「⋯」照旧开右栏
+  useEffect(() => {
+    hostRef.current?.removeAttribute('data-leftprops')
+  }, [full])
   // 卸载(关标签 / 切 Space)时还在全屏 → 把窗口也放回来
   useEffect(() => () => {
     if (fullRef.current && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
@@ -959,7 +963,8 @@ export default function ExcalidrawCanvas({
           host={hostRef.current}
           parts={propsRoot ? [propsRoot, ...libs.map((l) => l.el)] : libs.map((l) => l.el)}
           dark={theme === 'dark'}
-          onMore={onRequestProps ?? (() => hostRef.current?.toggleAttribute('data-leftprops'))}
+          // 全屏时白板盖住了宿主右栏:「⋯」改走画布左侧面板的开关(同没给 onRequestProps),出全屏恢复
+          onMore={(!full && onRequestProps) || (() => hostRef.current?.toggleAttribute('data-leftprops'))}
         />
       )}
       {shellUi && api && root && shellEngine(api) && createPortal(<PlusHandles api={api} root={root as HTMLElement} />, root)}

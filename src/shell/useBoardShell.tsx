@@ -69,6 +69,7 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
   full: boolean
 }): { propsRoot: HTMLElement | null; propsSlot: HTMLElement | null; libs: readonly LibrarySlot[] } {
   const [props, setProps] = useState<{ root: HTMLElement; slot: HTMLElement } | null>(null)
+  const [, rerender] = useState(0)
   const [libs, setLibs] = useState<readonly LibrarySlot[]>([])
   const register = useRef(registerShell)
   register.current = registerShell
@@ -167,6 +168,15 @@ export function useBoardShell({ api, enabled, registerShell, dark, hostZoom, ful
   useEffect(() => {
     if (enabled && api?.getAppState().openMenu === 'canvas') api.updateScene({ appState: { openMenu: null }, captureUpdate: CaptureUpdateAction.NEVER })
   }, [enabled, api, full])
+
+  // 全屏时右栏被白板盖住:引擎属性面板不往右栏画,回到画布里(浮条「⋯」那时开的是左侧这块);出全屏再回右栏。
+  // 换了登记要画布再渲一次,LayerUI 才重新问 __forsionBoardProps
+  useEffect(() => {
+    const engine = shellEngine(api)
+    if (!props || !engine) return
+    setPropsSlot(engine.key, full ? null : props.slot)
+    rerender((n) => n + 1)
+  }, [props, full, api])
 
   // 深浅 / 界面缩放变了:右栏容器跟着变(素材库是画布树里的 portal,跟着画布重渲)
   useEffect(() => {
