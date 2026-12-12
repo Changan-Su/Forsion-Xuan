@@ -77,6 +77,8 @@
 .amx-boardhost .excalidraw .amx-sheet-engine > div { margin-top: 4px !important; }
 .amx-boardhost .excalidraw .amx-sheet-engine > div > div:first-child { margin-left: 0 !important; color: var(--color-muted, var(--text-muted)); font-size: var(--ui-font-meta, 12px) !important; }
 .amx-boardhost .excalidraw .amx-sheet-engine > div > div:last-child { padding: 0 !important; }
+/* 手机档的引擎取色器不带常用色,只剩一颗触发钮,引擎把它在 11rem 的盒子里居中 —— 抽屉里跟上面的标题靠左对齐 */
+.amx-boardhost .excalidraw .amx-sheet-engine .color-picker-container { justify-content: flex-start; max-width: none; }
 .amx-boardhost .excalidraw .amx-sheet .amx-swatch[data-on],
 .amx-boardhost .excalidraw .amx-penbox .amx-swatch[data-on] { outline: 2px solid var(--signal-line, var(--color-primary)); outline-offset: 2px; }
 .amx-boardhost .excalidraw .amx-drawer-chips { display: flex; gap: 8px; }
