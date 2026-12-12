@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - When the agent starts drawing in an empty view, the whiteboard keeps the whole drawing in view as it grows. Pan or zoom to take control for the rest of the turn.
 
