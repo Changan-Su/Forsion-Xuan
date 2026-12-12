@@ -10,6 +10,7 @@
 - The property panel density moved to the plugin's settings page (Settings › Plugin settings). Changing it reshapes open whiteboards in the same window at once. Boards without the host shell (phones, older hosts) still show the choice in their menu. The offline web build has no such page.
 - In the host-drawn shell the menu adds "Copy as PNG" and a "Canvas matches paper" option before the canvas background, and drops the theme switch. The ⌥/ properties panel stays inside the whiteboard instead of the window corner.
 - Closing the link editor no longer crashes the whiteboard.
+- Agent writes (`registerApplier` with `agentTurn`) bring what they added into view when the open board showed no content: below the floating toolbar, zoomed out to fit, never past 100%. The camera does not move while the user is looking at existing content, nor mid-stroke or while typing.
 
 ## 0.1.1
 
