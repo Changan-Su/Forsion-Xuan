@@ -59,6 +59,7 @@ import {
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
+import { agentFitTargets, fitCamera, sceneBoxOf, type Area, type Box } from './agentView'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -119,28 +120,34 @@ function isTextEntry(t: EventTarget | null): boolean {
   return t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable
 }
 
-/** 无限画布的「适配全图」。引擎的 zoomToFit 按整块画布算,内容会顶进浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏
- *  下面(走查 P2-4)—— 先扣掉这几条带再适配。放大上限 2,同引擎(zoomToFitMaxLevel)。 */
-function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState, measure = true): void {
-  // 用引擎自己的包围盒:elementBounds 只取 x + width,箭头 / 线的点往负方向走时会算错
-  const [minX, minY, maxX, maxY] = getCommonBounds(a.getSceneElements())
+/** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。
+ *  measure=false(嵌入外壳):不量界面、直接用下面的缺省边距 = preview 量到的值(它的界面整个藏着),两边适配出同一个视口。 */
+function safeArea(host: HTMLElement, st: AppState, measure = true): Area | null {
   const hb = host.getBoundingClientRect()
   const k = hb.width ? st.width / hb.width : 1 // DOM 尺寸 → 画布 CSS px(宿主带 UI 缩放补偿时两者不同)
-  // measure=false(嵌入外壳):不量界面、直接用下面的缺省边距 = preview 量到的值(它的界面整个藏着),两边适配出同一个视口
   const tops = measure ? [...host.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height) : []
   const foot = measure ? host.querySelector('.layer-ui__wrapper__footer-left')?.getBoundingClientRect() : undefined
   const GAP = 16
   const top = (tops.length ? Math.max(...tops.map((r) => r.bottom)) - hb.top : 64) * k + GAP
   const bottom = (foot?.height ? hb.bottom - foot.top : 56) * k + GAP
   const side = 24
-  const w = st.width - 2 * side
-  const h = st.height - top - bottom
-  if (w <= 0 || h <= 0) return void a.zoomToFit()
-  const zoom = clampNum(Math.min(w / Math.max(1, maxX - minX), h / Math.max(1, maxY - minY)), 0.1, 2)
+  const width = st.width - 2 * side
+  const height = st.height - top - bottom
+  return width > 0 && height > 0 ? { left: side, top, width, height } : null
+}
+
+/** 无限画布的「适配全图」。引擎的 zoomToFit 按整块画布算,内容会顶进浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏
+ *  下面(走查 P2-4)—— 先扣掉这几条带再适配。放大上限 2,同引擎(zoomToFitMaxLevel)。 */
+function fitInsets(a: ExcalidrawImperativeAPI, host: HTMLElement, st: AppState, measure = true): void {
+  // 用引擎自己的包围盒:elementBounds 只取 x + width,箭头 / 线的点往负方向走时会算错
+  const [minX, minY, maxX, maxY] = getCommonBounds(a.getSceneElements())
+  const area = safeArea(host, st, measure)
+  if (!area) return void a.zoomToFit()
+  const zoom = clampNum(Math.min(area.width / Math.max(1, maxX - minX), area.height / Math.max(1, maxY - minY)), 0.1, 2)
   a.updateScene({
     appState: {
-      scrollX: (side + w / 2) / zoom - (minX + maxX) / 2,
-      scrollY: (top + h / 2) / zoom - (minY + maxY) / 2,
+      scrollX: (area.left + area.width / 2) / zoom - (minX + maxX) / 2,
+      scrollY: (area.top + area.height / 2) / zoom - (minY + maxY) / 2,
       zoom: { value: zoom as AppState['zoom']['value'] },
     },
     captureUpdate: CaptureUpdateAction.NEVER,
@@ -517,6 +524,32 @@ export default function ExcalidrawCanvas({
     api?.setDesktopUIMode(uiMode)
   }, [api, uiMode])
 
+  /** An agent write landed (registerApplier with agentTurn): if the user was not looking at any content, bring what it
+   *  added into view (agentView.ts). Its own updateScene, NEVER captured: the camera is not part of the undo step. */
+  const showAgentWrite = useCallback(
+    (before: readonly SceneElement[], after: readonly OrderedExcalidrawElement[]) => {
+      const host = hostRef.current
+      if (!api || !host?.offsetWidth || preview || viewMode) return
+      const st = api.getAppState()
+      // 正在画 / 正在白板里打字(画布文字或白板自己的输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布。
+      // ⚠️ 只认白板里的输入框:用户刚在聊天输入框里回车发出请求,焦点就在那儿 —— 那正是要把新内容带进视野的时候。
+      const typing = host.contains(document.activeElement) && isTextEntry(document.activeElement)
+      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing) return
+      const cam = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
+      const boxOf = (e: unknown): Box => getCommonBounds([e as OrderedExcalidrawElement]) as Box
+      const whole: Area = { left: 0, top: 0, width: st.width, height: st.height }
+      const added = agentFitTargets(before as unknown as OrderedExcalidrawElement[], after, sceneBoxOf(whole, cam), boxOf)
+      const area = added && safeArea(host, st, !embed)
+      const next = area && fitCamera(getCommonBounds(added) as Box, area, cam)
+      if (!next) return
+      api.updateScene({
+        appState: { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      })
+    },
+    [api, preview, viewMode, embed],
+  )
+
   useEffect(() => {
     if (!api || !registerApplier) return
     return registerApplier((remote, opts) => {
@@ -535,8 +568,9 @@ export default function ExcalidrawCanvas({
       })
       const files = Object.values(remote.files ?? {})
       if (files.length) api.addFiles(files as BinaryFileData[])
+      if (opts?.agentTurn) showAgentWrite(live, restored)
     })
-  }, [api, registerApplier])
+  }, [api, registerApplier, showAgentWrite])
 
   // 纸张/网格两层 portal 进 <Excalidraw> 内部(见 amadeus-host.css 的长注释):
   // - 载体用 display:contents,**不能**是个带 z-index 的盒子 —— 那会新建层叠上下文,网格的
