@@ -89,7 +89,7 @@ function hitsElement(el: SceneEl, x: number, y: number, pad: number): boolean {
   return !(lx > x0 + pad && lx < x1 - pad && ly > y0 + pad && ly < y1 - pad) // 矩形 / Frame:落在内圈 = 不算
 }
 
-export function installBoardRightPan(host: HTMLElement, api: ExcalidrawImperativeAPI): () => void {
+export function installBoardRightPan(host: HTMLElement, api: ExcalidrawImperativeAPI, held: { current: boolean }): () => void {
   let drag: { id: number; x0: number; y0: number; lx: number; ly: number; live: boolean; ctxSeen: boolean; canvas: HTMLCanvasElement } | null = null
   /** 松开时按下期间还没来过 contextmenu(Windows):记下松开的时刻与位置,补发的那一下在窗口捕获期吞掉。 */
   let trailing: { t: number; x: number; y: number } | null = null
@@ -123,6 +123,7 @@ export function installBoardRightPan(host: HTMLElement, api: ExcalidrawImperativ
 
   const end = (): void => {
     drag = null
+    held.current = false
     delete host.dataset.rpan
   }
 
@@ -135,6 +136,7 @@ export function installBoardRightPan(host: HTMLElement, api: ExcalidrawImperativ
     const canvas = blankCanvas(e)
     if (!canvas) return
     e.stopPropagation()
+    held.current = true // The engine never sees this press, even before the drag threshold.
     const st = api.getAppState()
     // 引擎自己的按下会先关掉开着的菜单;这一下它看不见,替它关
     if (st.contextMenu) api.updateScene({ appState: { contextMenu: null }, captureUpdate: CaptureUpdateAction.NEVER })

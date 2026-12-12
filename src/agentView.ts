@@ -49,7 +49,7 @@ interface AgentWrite<E extends El> {
 }
 
 const CAMERA_EPSILON = 1e-6
-const sameCamera = (a: Camera, b: Camera): boolean =>
+export const sameCamera = (a: Camera, b: Camera): boolean =>
   Math.abs(a.scrollX - b.scrollX) <= CAMERA_EPSILON &&
   Math.abs(a.scrollY - b.scrollY) <= CAMERA_EPSILON &&
   Math.abs(a.zoom - b.zoom) <= CAMERA_EPSILON
@@ -79,12 +79,13 @@ export function fitAgentWrite<E extends El>(
 }
 
 /** Camera that shows `box` centred in `area`, zoomed out as needed but never in past `maxZoom`. Null when `box`
- *  already fits in the unobstructed area as it is. */
+ *  already fits or would still be clipped at the engine's minimum zoom. */
 export function fitCamera(box: Box, area: Area, current: Camera, maxZoom = 1): Camera | null {
   if (inside(box, sceneBoxOf(area, current))) return null
   const w = Math.max(1, box[2] - box[0])
   const h = Math.max(1, box[3] - box[1])
-  const zoom = Math.min(maxZoom, Math.max(0.1, Math.min(area.width / w, area.height / h)))
+  const zoom = Math.min(maxZoom, area.width / w, area.height / h)
+  if (zoom < 0.1) return null
   const next = {
     zoom,
     scrollX: (area.left + area.width / 2) / zoom - (box[0] + box[2]) / 2,

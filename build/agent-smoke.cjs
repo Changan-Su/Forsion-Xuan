@@ -135,6 +135,62 @@ async function checkAgentView(page, empty) {
     assertFits(third, 4)
   })
   check('new turn leaves visible content in place', () => assert.deepEqual(next.camera, third.camera))
+
+  // The first fit is clamped against the bottom of page one. Each later write extends the paper strip.
+  const sheet = await edit(empty, { ...rect('a', 120), y: 900 })
+  const sheets = await edit(sheet, { ...rect('b', 120), y: 1900 })
+  const three = await edit(sheets, { ...rect('c', 120), y: 3000 })
+  await page.mountCanvas(empty, { viewport, paper: 'A4' })
+  await toolbar.locator('.amx-toolbar').waitFor({ state: 'visible', timeout: 5000 })
+  const initial = await page.canvasCamera()
+  const onePage = await apply(sheet)
+  const twoPages = await apply(sheets)
+  const threePages = await apply(three)
+  check('paper correction keeps following across three A4 pages', () => {
+    assert.equal(onePage.camera.x, initial.x, 'paper stays horizontally centred')
+    assert.notEqual(onePage.camera.y, initial.y)
+    assertFits(onePage, 1)
+    assertFits(twoPages, 2)
+    assertFits(threePages, 3)
+  })
+  // Touch the top paper limit so the user's own pan also goes through clampView.
+  await canvas.hover()
+  await pw.mouse.wheel(0, -950)
+  const atEdge = await page.canvasCamera(threePages.camera)
+  const afterEdge = await apply(await edit(three, { ...rect('d', 120), y: 4300 }))
+  check('panning to a paper edge stops following', () => assert.deepEqual(afterEdge.camera, atEdge))
+
+  const beforeHold = await start()
+  await canvas.hover({ position: { x: 950, y: 620 } })
+  await pw.mouse.down({ button: 'right' })
+  let held
+  try {
+    held = await apply(wide)
+  } finally {
+    await pw.mouse.up({ button: 'right' })
+  }
+  const released = await apply(moved)
+  check('right button guards before the first drag and releases on mouse up', () => {
+    assert.deepEqual(held.camera, beforeHold)
+    assertFits(released, 4)
+  })
+
+  const beforePicker = await start()
+  await pw.locator('.main-menu-trigger').click()
+  await pw.locator('.amx-board-portal .color-picker__button').click()
+  const picker = pw.locator('body > .amx-board-portal input.color-picker-input')
+  await picker.focus()
+  assert.ok(await picker.evaluate(el => el === document.activeElement))
+  const picking = await apply(wide)
+  check('typing in the board colour picker keeps the camera still', () => assert.deepEqual(picking.camera, beforePicker))
+
+  await start()
+  await pw.evaluate(() => { document.body.appendChild(document.createElement('textarea')).focus() })
+  const chat = pw.locator('body > textarea')
+  assert.ok(await chat.evaluate(el => el === document.activeElement))
+  const chatting = await apply(wide)
+  await chat.evaluate(el => el.remove())
+  check('focus in an external chat input still allows following', () => assertFits(chatting, 4))
   if (failures.length) throw new AggregateError(failures, 'agent view')
 }
 
@@ -316,6 +372,7 @@ async function main() {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     const sm = byId(r2.scene)
     const at = async (id) => {
+      assert.deepEqual(await page.canvasCamera(), VIEW, 'fixed viewport applied before targeting a shape')
       const e = sm.get(id)
       const r = await pw.evaluate(() => { const b = document.querySelector('.excalidraw').getBoundingClientRect(); return { left: b.left, top: b.top } })
       return { x: r.left + (e.x + e.width / 2 + VIEW.x) * VIEW.z, y: r.top + (e.y + e.height / 2 + VIEW.y) * VIEW.z }

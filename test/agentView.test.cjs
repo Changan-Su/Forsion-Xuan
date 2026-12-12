@@ -88,6 +88,28 @@ test('rounding at a fitted edge does not issue the same camera update again', ()
   assert.equal(write(first.state, a, inside, { current: first.camera }).camera, null)
 })
 
+test('an oversized union keeps the last camera and follows a later move back into range', () => {
+  const a = [el('a', 0, 0)]
+  const first = write(null, [], a)
+  const wide = [...a, el('b', 9421, 0)] // one scene pixel beyond the width at 10%
+  const skipped = write(first.state, a, wide, { current: first.camera })
+  assert.equal(skipped.camera, null)
+  assert.deepEqual(skipped.state.camera, first.camera)
+  const exact = [...a, el('b', 9420, 0)]
+  const resumed = write(skipped.state, wide, exact, { current: first.camera })
+  assert.equal(resumed.camera.zoom, 0.1)
+  assert.deepEqual(resumed.camera, fitCamera(bounds(exact), area, first.camera))
+})
+
+test('even an oversized first write tracks its elements without moving the camera', () => {
+  const tall = [el('a', 0, 0), el('b', 0, 4000)]
+  const first = write(null, [], tall)
+  assert.equal(first.camera, null)
+  assert.deepEqual(first.state.camera, home)
+  const shorter = [tall[0], el('b', 0, 900)]
+  assert.deepEqual(write(first.state, tall, shorter).camera, fitCamera(bounds(shorter), area, home))
+})
+
 test('panning or zooming ends following even if the user later returns to the recorded camera', () => {
   const a = [el('a', 0, 0)]
   const first = write(null, [], a)

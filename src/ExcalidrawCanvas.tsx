@@ -59,7 +59,7 @@ import {
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
-import { fitAgentWrite, type AgentViewState, type Area } from './agentView'
+import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -527,6 +527,9 @@ export default function ExcalidrawCanvas({
 
   /** Follow a turn's additions on this canvas only. Camera changes stay outside the write's undo step. */
   const agentView = useRef<AgentViewState | null>(null)
+  const pendingPaperBounds = useRef<Bounds | null>(null)
+  const rightHeld = useRef(false)
+  const boardFocus = useRef<EventTarget | null>(null)
   const showAgentWrite = useCallback(
     (agentTurn: string, before: readonly OrderedExcalidrawElement[], after: readonly OrderedExcalidrawElement[]) => {
       const host = hostRef.current
@@ -534,8 +537,10 @@ export default function ExcalidrawCanvas({
       const st = api.getAppState()
       // 正在画 / 正在白板里打字(画布文字或白板自己的输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布。
       // ⚠️ 只认白板里的输入框:用户刚在聊天输入框里回车发出请求,焦点就在那儿 —— 那正是要把新内容带进视野的时候。
-      const typing = host?.contains(document.activeElement) && isTextEntry(document.activeElement)
-      const guarded = preview || viewMode || st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing
+      // React focus capture reaches this canvas's portals even when the picker lives under document.body.
+      const focus = document.activeElement
+      const typing = (host?.contains(focus) || boardFocus.current === focus) && isTextEntry(focus)
+      const guarded = preview || viewMode || rightHeld.current || st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing
       const { state, camera: next } = fitAgentWrite(agentView.current, {
         agentTurn, before, after,
         current: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value },
@@ -545,12 +550,14 @@ export default function ExcalidrawCanvas({
       })
       agentView.current = state
       if (!next) return
+      // onScrollChange can run before onChange publishes the new page range.
+      pendingPaperBounds.current = settings.paper ? elementBounds(after) : null
       api.updateScene({
         appState: { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [api, preview, viewMode, embed],
+    [api, preview, viewMode, embed, settings.paper],
   )
 
   useEffect(() => {
@@ -693,8 +700,14 @@ export default function ExcalidrawCanvas({
       //    半途改视口 = 正在画的那一笔从光标底下滑开(表现就是「光标和实际作用位置偏移」)。
       //    松手后 cursorButton 翻回 up 会再来一次事件,那时补纠。
       if (st.cursorButton === 'down') return view
-      const next = clampViewport(settings, { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value, width: st.width, height: st.height }, bounds)
+      const camera = { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value }
+      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds)
       if (!next) return view
+      // The engine commits updateScene later. Only follow corrections to our own camera, never a user's pan.
+      const turn = agentView.current
+      if (turn?.camera && sameCamera(turn.camera, camera)) {
+        agentView.current = { ...turn, camera: next }
+      }
       clamping.current = true
       try {
         api.updateScene({
@@ -899,7 +912,7 @@ export default function ExcalidrawCanvas({
   useEffect(() => {
     const el = hostRef.current
     if (!el || !api) return
-    return installBoardRightPan(el, api)
+    return installBoardRightPan(el, api, rightHeld)
   }, [api])
 
   return (
@@ -913,6 +926,8 @@ export default function ExcalidrawCanvas({
       data-penbox={penBox || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
+      onFocusCapture={(e) => { boardFocus.current = e.target }}
+      onBlurCapture={() => { boardFocus.current = null }}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
     >
       <Excalidraw
@@ -953,6 +968,7 @@ export default function ExcalidrawCanvas({
           syncRange(elements)
           setPaperBg(appState.viewBackgroundColor === PAPER_BACKGROUND)
           const v = clampView(appState)
+          pendingPaperBounds.current = null
           layout(v)
           if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
           // 自建工具栏/面板是 portal 出去的,拿不到引擎的 React 数据流 —— 这里回捞那一小片。
