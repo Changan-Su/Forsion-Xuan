@@ -49,3 +49,13 @@ export function phoneMenuItems(
     run: () => run(id),
   }))
 }
+
+/** 宿主外壳的形态(见 CanvasProps.shellMode)。'head' = 桌面主区方案 B + D;'page' = 手机单列壳的页面「⋯」只接菜单;null = 画布自带外壳。
+ *  手机档只认 'page'(宿主没说它的页面「⋯」会列出菜单行,汉堡钮就不能藏);'page' 也只在手机档认 —— 宿主的单列壳在竖屏平板上
+ *  也算手机形态,可平板画的是平板工具栏,菜单里还有手机那批行没有的项(恢复工具栏顺序、快捷键),不登记句柄,宿主就不列行。
+ *  不变量:藏了汉堡 ⇔ 宿主有入口开同一批项。 */
+export function shellKindOf(o: { registered: boolean; fullChrome: boolean; mode?: 'head' | 'page'; phone: boolean }): 'head' | 'page' | null {
+  if (!o.registered || !o.fullChrome) return null
+  if (o.mode === 'page') return o.phone ? 'page' : null
+  return o.phone ? null : 'head'
+}

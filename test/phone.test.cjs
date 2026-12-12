@@ -18,6 +18,18 @@ function load(rel, globals = {}) {
   return module.exports
 }
 
+test('the shell kind: page only on phones, head only off phones, none without a full board', () => {
+  const { shellKindOf } = load('src/phone/menu.ts')
+  const k = (registered, fullChrome, mode, phone) => shellKindOf({ registered, fullChrome, mode, phone })
+  assert.equal(k(true, true, 'page', true), 'page')
+  assert.equal(k(true, true, 'page', false), null, 'a tablet held upright keeps its own menu: its rows are not the phone rows')
+  assert.equal(k(true, true, undefined, true), null, 'a phone without page mode keeps its own menu button')
+  assert.equal(k(true, true, 'head', false), 'head')
+  assert.equal(k(true, true, undefined, false), 'head')
+  assert.equal(k(false, true, 'page', true), null)
+  assert.equal(k(true, false, 'page', true), null, 'preview / view mode / embed')
+})
+
 test('the page menu lists what the phone hamburger had, with live toggles', () => {
   const { phoneMenuItems } = load('src/phone/menu.ts')
   const ran = []

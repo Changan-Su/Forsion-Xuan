@@ -30,7 +30,7 @@ import PhoneToolbar from './phone/PhoneToolbar'
 import PhoneDrawer from './phone/PhoneDrawer'
 import PenBox from './phone/PenBox'
 import Sheet from './phone/Sheet'
-import { phoneMenuItems, type MenuId } from './phone/menu'
+import { phoneMenuItems, shellKindOf, type MenuId } from './phone/menu'
 import { penPrefOf, penSeed, readPenPref, writePenPref } from './phone/penMemory'
 import type { BoardMenuItem } from './canvasTypes'
 import './shell/shell.css'
@@ -400,10 +400,11 @@ export default function ExcalidrawCanvas({
   const phone = api?.getEditorInterface().formFactor === 'phone'
   /** 整页白板(不是 Desk 磁贴 / 只读分享页 / 笔记里的嵌入卡)。 */
   const fullChrome = !preview && !viewMode && !embed
-  /** 宿主外壳的形态(见 CanvasProps.shellMode)。'head' = 桌面主区方案 B + D;'page' = 手机单列壳的页面「⋯」只接菜单。
-   *  手机档只认 'page':宿主没说它的页面「⋯」会列出菜单行,汉堡钮就不能藏(不变量:藏了汉堡 ⇔ 宿主有入口开同一批项)。
-   *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
-  const shellKind: 'head' | 'page' | null = !registerShell || !fullChrome ? null : shellMode === 'page' ? 'page' : phone ? null : 'head'
+  /** 宿主外壳的形态(规则见 phone/menu.ts 的 shellKindOf)。嵌入卡(chrome === 'embed')本来不传 registerShell,fullChrome 再与上 !embed 兜底。 */
+  const shellKind = shellKindOf({ registered: !!registerShell, fullChrome, mode: shellMode, phone })
+  /** 此刻是不是页面外壳:宿主菜单里那一行可能是转屏前开出来的(原生半屏还开着),点到时已不是 'page' 就不认 */
+  const pageShell = useRef(false)
+  pageShell.current = shellKind === 'page'
   /** 方案 B + D 的那一套:浮条、四边「+」、右栏属性、素材库标签、菜单交给头行「⋯」。 */
   const shellUi = shellKind === 'head'
   /** 方案手机 B:底部 8 格工具岛、选中后的属性抽屉、笔盒。跟引擎 formFactor 走,和宿主接不接菜单无关。 */
@@ -437,7 +438,7 @@ export default function ExcalidrawCanvas({
     const st = api.getAppState()
     const engine = shellEngine(api)
     return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, engine: !!engine }, t, MENU_ICONS, (id) => {
-      if (!alive.current) return
+      if (!alive.current || !pageShell.current) return
       if (id === 'export') api.updateScene({ appState: { openDialog: { name: 'imageExport' } } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
       else if (id === 'copy-png') engine?.run('copyAsPng')
       else if (id === 'find') engine?.run('searchMenu')
@@ -857,8 +858,6 @@ export default function ExcalidrawCanvas({
   // 白板根里净缩放恒为 1(syncZoom 反向抵消了界面缩放):视口 px = 白板里的 px = dp。
   const [capMax, setCapMax] = useState(0)
   const capProbeRef = useRef<HTMLElement>(null)
-  const pageShell = useRef(false)
-  pageShell.current = shellKind === 'page'
   useEffect(() => {
     const el = hostRef.current
     if (!el || !api || typeof ResizeObserver === 'undefined') return
