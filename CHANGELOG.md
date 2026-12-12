@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - On a phone-size board the bottom bar is one island of eight cells: Selection, Hand, Shape, Line, Draw, Text, Eraser and More. More holds the rarer tools (keep tool selected, highlighter, frame, laser pointer) and, once a pen has been used on the device, the pen mode switch. The Selection cell also stands for the lasso, which the engine uses by default on phones. Undo and redo sit at the left above the island.
 - Selecting something on a phone raises a half-height drawer from the bottom once you let go: stroke, fill and stroke width, duplicate, delete, and More for the engine's full property panel. It covers the tool island until you swipe it down or tap its handle. Tap the selection again to bring it back. If the drawer would cover the selection, the canvas moves up so it stays in view. The drawer needs the engine shell patch, and older engine copies keep the engine's own row.
