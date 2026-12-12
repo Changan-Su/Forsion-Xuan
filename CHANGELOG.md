@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When the agent starts drawing in an empty view, the whiteboard keeps the whole drawing in view as it grows. Pan or zoom to take control for the rest of the turn.
+
 ## 0.2.1
 
 - On a phone-size board the bottom bar is one island of eight cells: Selection, Hand, Shape, Line, Draw, Text, Eraser and More. More holds the rarer tools (keep tool selected, highlighter, frame, laser pointer) and, once a pen has been used on the device, the pen mode switch. The Selection cell also stands for the lasso, which the engine uses by default on phones. Undo and redo sit at the left above the island.

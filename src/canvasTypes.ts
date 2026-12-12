@@ -16,8 +16,8 @@ export interface CanvasProps {
    *  clicking it hands the host a BoardSelectionRef. Absent = no item (older hosts unchanged). */
   onSendToAgent?: (ref: BoardSelectionRef) => void
   /** drawingStore 的远端应用器挂钩:外部变更(watcher/SSE)到达时把远端场景元素级合并进活画布。
-   *  The second argument marks a write made by the agent (see RemoteApplyOptions); without it the merge stays out of
-   *  the board's undo history, as remote edits always have. */
+   *  The second argument marks an agent write (see RemoteApplyOptions). Ordinary remote merges leave the camera
+   *  and the board's undo history alone. */
   registerApplier?: (fn: (remote: SceneLike, opts?: RemoteApplyOptions) => void) => () => void
   /** 只读(公开分享页):引擎的 viewModeEnabled —— 能平移缩放看,不能画;onSceneChange 也不会因用户操作而来。 */
   viewMode?: boolean
@@ -75,11 +75,14 @@ export interface BoardMenuItem {
  *  With it, the merge is recorded in the open board's undo history, so Ctrl+Z in that board reverts the agent's write
  *  like any local edit (the undo itself is then saved as an ordinary user edit).
  *
+ *  On an empty view, the canvas can follow the first additions and keep all live additions from the same `agentTurn`
+ *  in view until the user pans or zooms. Camera changes stay out of undo history.
+ *
  *  Granularity: one undo step per agent write. Several writes of one turn (same `agentTurn`) are separate steps: the
  *  fork's store only records changes as version increases against the live scene and exposes no way to merge history
  *  entries, so coalescing would need re-bumped versions on disk (changing the board revision the agent just got) or
- *  undo-and-reapply (writing intermediate states). `agentTurn` is carried so coalescing can be added without a
- *  contract change. If the canvas has already converged to the scene (nothing to merge), nothing is recorded. */
+ *  undo-and-reapply (writing intermediate states). If the canvas has already converged to the scene (nothing to
+ *  merge), nothing is recorded. */
 export interface RemoteApplyOptions {
   /** The agent run / turn that made the write (e.g. the runId journaled for the chat card's undo). */
   agentTurn: string

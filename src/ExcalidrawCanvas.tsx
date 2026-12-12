@@ -59,7 +59,7 @@ import {
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
-import { agentFitTargets, fitCamera, sceneBoxOf, type Area, type Box } from './agentView'
+import { fitAgentWrite, type AgentViewState, type Area } from './agentView'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -525,23 +525,25 @@ export default function ExcalidrawCanvas({
     api?.setDesktopUIMode(uiMode)
   }, [api, uiMode])
 
-  /** An agent write landed (registerApplier with agentTurn): if the user was not looking at any content, bring what it
-   *  added into view (agentView.ts). Its own updateScene, NEVER captured: the camera is not part of the undo step. */
+  /** Follow a turn's additions on this canvas only. Camera changes stay outside the write's undo step. */
+  const agentView = useRef<AgentViewState | null>(null)
   const showAgentWrite = useCallback(
-    (before: readonly SceneElement[], after: readonly OrderedExcalidrawElement[]) => {
+    (agentTurn: string, before: readonly OrderedExcalidrawElement[], after: readonly OrderedExcalidrawElement[]) => {
       const host = hostRef.current
-      if (!api || !host?.offsetWidth || preview || viewMode) return
+      if (!api) return
       const st = api.getAppState()
       // 正在画 / 正在白板里打字(画布文字或白板自己的输入框)/ 按着鼠标 / 视图模式:别从光标底下挪走画布。
       // ⚠️ 只认白板里的输入框:用户刚在聊天输入框里回车发出请求,焦点就在那儿 —— 那正是要把新内容带进视野的时候。
-      const typing = host.contains(document.activeElement) && isTextEntry(document.activeElement)
-      if (st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing) return
-      const cam = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
-      const boxOf = (e: unknown): Box => getCommonBounds([e as OrderedExcalidrawElement]) as Box
-      const whole: Area = { left: 0, top: 0, width: st.width, height: st.height }
-      const added = agentFitTargets(before as unknown as OrderedExcalidrawElement[], after, sceneBoxOf(whole, cam), boxOf)
-      const area = added && safeArea(host, st, !embed)
-      const next = area && fitCamera(getCommonBounds(added) as Box, area, cam)
+      const typing = host?.contains(document.activeElement) && isTextEntry(document.activeElement)
+      const guarded = preview || viewMode || st.cursorButton === 'down' || st.newElement || st.editingTextElement || st.viewModeEnabled || typing
+      const { state, camera: next } = fitAgentWrite(agentView.current, {
+        agentTurn, before, after,
+        current: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value },
+        canvas: { left: 0, top: 0, width: st.width, height: st.height },
+        safe: host?.offsetWidth && !guarded ? safeArea(host, st, !embed) : null,
+        bounds: getCommonBounds,
+      })
+      agentView.current = state
       if (!next) return
       api.updateScene({
         appState: { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } },
@@ -554,7 +556,8 @@ export default function ExcalidrawCanvas({
   useEffect(() => {
     if (!api || !registerApplier) return
     return registerApplier((remote, opts) => {
-      const live = api.getSceneElementsIncludingDeleted() as unknown as SceneElement[]
+      const before = api.getSceneElementsIncludingDeleted()
+      const live = before as unknown as SceneElement[]
       const merged = reconcileElements(live, remote.elements ?? [])
       if (sameElements(merged, live)) return // 已收敛:零动作,斩断「合并→onChange→写盘→回声」链
       const restored: readonly OrderedExcalidrawElement[] = restoreElements(merged as unknown as OrderedExcalidrawElement[], null)
@@ -569,7 +572,7 @@ export default function ExcalidrawCanvas({
       })
       const files = Object.values(remote.files ?? {})
       if (files.length) api.addFiles(files as BinaryFileData[])
-      if (opts?.agentTurn) showAgentWrite(live, restored)
+      if (opts?.agentTurn) showAgentWrite(opts.agentTurn, before, restored)
     })
   }, [api, registerApplier, showAgentWrite])
 
