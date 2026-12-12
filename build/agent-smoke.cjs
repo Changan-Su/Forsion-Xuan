@@ -1,8 +1,8 @@
 /** Smoke test of the agent core in a real (headless) browser with the packaged engine and fonts.
  *  Run after `npm run build`:  npm run smoke:agent   (PNG written to $TMPDIR/xuan-agent-smoke-*.png, path printed)
  *  Covers: ops across several edit() calls (add with Chinese labels → connect / restyle → delete), a 5-node LR graph,
- *  a Mermaid flowchart, PNG export, element completeness, CJK font loading, and agent writes in the board's undo
- *  history (mounts the real Canvas). */
+ *  a Mermaid flowchart, PNG export, element completeness, CJK font loading, board history and camera behaviour
+ *  across agent writes (mounts the real Canvas). */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -53,6 +53,145 @@ function assertBumped(before, after, ids, label) {
     assert.equal(a.get(id).version, b.get(id).version + 1, `${label}: ${id} version + 1`)
     assert.notEqual(a.get(id).versionNonce, b.get(id).versionNonce, `${label}: ${id} new nonce`)
   }
+}
+
+async function checkAgentView(page, empty) {
+  const pw = page.page
+  const canvas = pw.locator('.excalidraw canvas.interactive')
+  const toolbar = pw.locator('.excalidraw .App-toolbar')
+  const viewport = { x: 0, y: 0, z: 1 }
+  const rect = (id, x) => ({ op: 'add', type: 'rectangle', id, x, y: 0, width: 160, height: 80 })
+  const edit = async (scene, ...ops) => {
+    const result = await page.edit(scene, { ops })
+    assert.deepEqual(result.errors, [])
+    return result.scene
+  }
+  const row = await edit(empty, rect('a', 0), rect('b', 220), rect('c', 440))
+  const wide = await edit(row, rect('d', 3000))
+  const moved = await edit(wide, { op: 'move', ids: ['d'], dx: 3000 })
+  assert.equal(byId(moved).get('d').x, 6000)
+  const another = await edit(moved, rect('e', 9000))
+
+  // Verify the live geometry even when the camera is expected to stay put. A dropped write must fail the test.
+  const geometry = ({ id, type, x, y, width, height }) => ({ id, type, x, y, width, height })
+  const apply = async (scene, agentTurn = 'view-1') => {
+    await page.applyRemote(scene, { agentTurn })
+    const camera = await page.canvasCamera()
+    const elements = (await page.canvasScene()).elements.filter(e => !e.isDeleted)
+    assert.deepEqual(elements.map(geometry), scene.elements.map(geometry), 'agent view: live rectangles match the write')
+    const box = await canvas.boundingBox()
+    const bar = await toolbar.boundingBox()
+    assert.ok(box?.width && box.height && bar?.height, 'agent view: canvas and floating toolbar are visible')
+    return { camera, elements, box, toolbarBottom: bar.y + bar.height }
+  }
+  const assertFits = ({ camera, elements, box, toolbarBottom }, count) => {
+    assert.equal(elements.length, count)
+    assert.ok(camera.z > 0 && camera.z <= 1, `zoom ${camera.z}`)
+    for (const e of elements) {
+      const left = box.x + (e.x + camera.x) * camera.z
+      const top = box.y + (e.y + camera.y) * camera.z
+      const right = left + e.width * camera.z
+      const bottom = top + e.height * camera.z
+      assert.ok(left >= box.x && right <= box.x + box.width && top >= Math.max(box.y, toolbarBottom) && bottom <= box.y + box.height,
+        JSON.stringify({ id: e.id, left, top, right, bottom, camera, box, toolbarBottom }))
+    }
+  }
+  const start = async () => {
+    await page.mountCanvas(empty, { viewport })
+    await toolbar.locator('.amx-toolbar').waitFor({ state: 'visible', timeout: 5000 })
+    assert.deepEqual(await page.canvasCamera(), viewport, 'agent view: blank canvas at the origin')
+    const first = await apply(row)
+    assertFits(first, 3)
+    return first.camera
+  }
+
+  // Keep the second and third writes on the same mount. Collect both fit failures in a regression run.
+  await start()
+  const second = await apply(wide)
+  const third = await apply(moved)
+  const next = await apply(another, 'view-2')
+
+  const first = await start()
+  await canvas.hover()
+  await pw.mouse.wheel(0, 160)
+  const panned = await page.canvasCamera(first)
+  assert.ok(Math.abs(panned.y - first.y) > 1 && panned.z === first.z, 'agent view: wheel panned the canvas')
+  const afterPan = await apply(wide)
+
+  const failures = []
+  const check = (label, verify) => {
+    try {
+      verify()
+      ok(label)
+    } catch (error) {
+      console.error(`  ✗ ${label}: ${error.message}`)
+      failures.push(error)
+    }
+  }
+  check('second write fits all four rectangles below the toolbar at ≤ 100%', () => assertFits(second, 4))
+  check('wheel pan between writes keeps the user camera', () => assert.deepEqual(afterPan.camera, panned))
+  check('move-only third write refits all four rectangles', () => {
+    assert.notDeepEqual(third.camera, second.camera)
+    assertFits(third, 4)
+  })
+  check('new turn leaves visible content in place', () => assert.deepEqual(next.camera, third.camera))
+
+  // The first fit is clamped against the bottom of page one. Each later write extends the paper strip.
+  const sheet = await edit(empty, { ...rect('a', 120), y: 900 })
+  const sheets = await edit(sheet, { ...rect('b', 120), y: 1900 })
+  const three = await edit(sheets, { ...rect('c', 120), y: 3000 })
+  await page.mountCanvas(empty, { viewport, paper: 'A4' })
+  await toolbar.locator('.amx-toolbar').waitFor({ state: 'visible', timeout: 5000 })
+  const initial = await page.canvasCamera()
+  const onePage = await apply(sheet)
+  const twoPages = await apply(sheets)
+  const threePages = await apply(three)
+  check('paper correction keeps following across three A4 pages', () => {
+    assert.equal(onePage.camera.x, initial.x, 'paper stays horizontally centred')
+    assert.notEqual(onePage.camera.y, initial.y)
+    assertFits(onePage, 1)
+    assertFits(twoPages, 2)
+    assertFits(threePages, 3)
+  })
+  // Touch the top paper limit so the user's own pan also goes through clampView.
+  await canvas.hover()
+  await pw.mouse.wheel(0, -950)
+  const atEdge = await page.canvasCamera(threePages.camera)
+  const afterEdge = await apply(await edit(three, { ...rect('d', 120), y: 4300 }))
+  check('panning to a paper edge stops following', () => assert.deepEqual(afterEdge.camera, atEdge))
+
+  const beforeHold = await start()
+  await canvas.hover({ position: { x: 950, y: 620 } })
+  await pw.mouse.down({ button: 'right' })
+  let held
+  try {
+    held = await apply(wide)
+  } finally {
+    await pw.mouse.up({ button: 'right' })
+  }
+  const released = await apply(moved)
+  check('right button guards before the first drag and releases on mouse up', () => {
+    assert.deepEqual(held.camera, beforeHold)
+    assertFits(released, 4)
+  })
+
+  const beforePicker = await start()
+  await pw.locator('.main-menu-trigger').click()
+  await pw.locator('.amx-board-portal .color-picker__button').click()
+  const picker = pw.locator('body > .amx-board-portal input.color-picker-input')
+  await picker.focus()
+  assert.ok(await picker.evaluate(el => el === document.activeElement))
+  const picking = await apply(wide)
+  check('typing in the board colour picker keeps the camera still', () => assert.deepEqual(picking.camera, beforePicker))
+
+  await start()
+  await pw.evaluate(() => { document.body.appendChild(document.createElement('textarea')).focus() })
+  const chat = pw.locator('body > textarea')
+  assert.ok(await chat.evaluate(el => el === document.activeElement))
+  const chatting = await apply(wide)
+  await chat.evaluate(el => el.remove())
+  check('focus in an external chat input still allows following', () => assertFits(chatting, 4))
+  if (failures.length) throw new AggregateError(failures, 'agent view')
 }
 
 async function main() {
@@ -220,6 +359,9 @@ async function main() {
     assert.deepEqual(live(await page.canvasScene()), live(r2.scene), 'remote merge stays out of history')
     ok('remote merge without agentTurn is not undoable (unchanged behaviour)')
 
+    console.log('agent view')
+    await checkAgentView(page, empty)
+
     console.log('send to agent')
     // Right-click "Send to Tangu" (onSendToAgent, agentMenu.tsx) on the real mounted canvas. Fixed viewport so scene →
     // screen is plain arithmetic. The live menu skips [data-amx-exit] (the skin's exit-animation clone of a closed menu).
@@ -230,6 +372,7 @@ async function main() {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     const sm = byId(r2.scene)
     const at = async (id) => {
+      assert.deepEqual(await page.canvasCamera(), VIEW, 'fixed viewport applied before targeting a shape')
       const e = sm.get(id)
       const r = await pw.evaluate(() => { const b = document.querySelector('.excalidraw').getBoundingClientRect(); return { left: b.left, top: b.top } })
       return { x: r.left + (e.x + e.width / 2 + VIEW.x) * VIEW.z, y: r.top + (e.y + e.height / 2 + VIEW.y) * VIEW.z }

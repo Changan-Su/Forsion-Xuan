@@ -14,9 +14,11 @@
  *   Board history probe (mounts the real Canvas):
  *   await page.mountCanvas(scene, opts)→ mounts <Canvas> with a registerApplier hook (replacing the previous one);
  *                                        opts.viewport = initialViewport {x, y, z}; opts.sendToAgent = pass onSendToAgent
- *                                        (refs collected in window.__sentToAgent)
+ *                                        (refs collected in window.__sentToAgent). opts.paper selects a paper size.
  *   await page.applyRemote(scene, opts)→ calls the canvas applier (opts = { agentTurn } for agent writes)
  *   await page.canvasScene()           → the canvas's current scene (parsed serializeAsJSON)
+ *   await page.canvasCamera(pannedFrom)→ settled { x, y, z } from onViewportChange. Optional previous camera
+ *                                        waits for a pan before sampling (mouse.wheel returns before scrolling).
  *   await page.undo()                  → Ctrl/Cmd+Z on the canvas
  *
  * `scene` is a parsed .excalidraw scene ({ elements, appState, files }); everything crosses as JSON.
@@ -132,16 +134,18 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
     async mountCanvas(scene, opts = {}) {
       await call(([s, o]) => new Promise((resolve) => {
         const H = window.__xuanHostShim
-        const settings = { gridH: 0, gridV: 0, paper: null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0 }
+        const settings = { gridH: 0, gridV: 0, paper: o.paper ?? null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0 }
         window.__applier = null
         window.__readScene = null
         window.__sentToAgent = []
         if (window.__canvasRoot) window.__canvasRoot.unmount()
+        window.__canvasCamera = null
         const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
         root.render(H.React.createElement(window.__xuan.Canvas, {
           initialData: s, theme: 'light', langCode: 'en', settings, onSettings() {},
           ...(o.viewport ? { initialViewport: o.viewport } : {}),
           ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
+          onViewportChange(view) { window.__canvasCamera = view },
           onSceneChange(read) { window.__readScene = read },
           registerApplier(fn) { window.__applier = fn; resolve(); return () => { window.__applier = null } },
         }))
@@ -150,6 +154,20 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
     },
     applyRemote: (scene, opts) => call(([s, o]) => window.__applier(s, o || undefined), scene, opts ?? null),
     canvasScene: () => page.evaluate(() => (window.__readScene ? JSON.parse(window.__readScene()) : null)),
+    canvasCamera: (pannedFrom) => page.evaluate(async (from) => {
+      // Never seed this with initialViewport or the requested fit. Sample three consecutive frames after the write.
+      let last
+      let stable = 0
+      for (let frame = 0; frame < 120; frame++) {
+        await new Promise(requestAnimationFrame)
+        const c = window.__canvasCamera
+        if (!c || (from && c.x === from.x && c.y === from.y)) continue
+        stable = last && c.x === last.x && c.y === last.y && c.z === last.z ? stable + 1 : 1
+        if (stable === 3) return c
+        last = c
+      }
+      throw new Error(from ? 'Canvas did not settle after the wheel pan' : 'No settled canvas camera')
+    }, pannedFrom ?? null),
     async undo() {
       await page.locator('.excalidraw canvas').last().click({ position: { x: 1100, y: 700 } })
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
