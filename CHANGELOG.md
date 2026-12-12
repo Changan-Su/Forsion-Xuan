@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- On a phone-size board the bottom bar is one island of eight cells: Selection, Hand, Shape, Line, Draw, Text, Eraser and More. More holds the rarer tools (keep tool selected, highlighter, frame, laser pointer) and, once a pen has been used on the device, the pen mode switch. The Selection cell also stands for the lasso, which the engine uses by default on phones. Undo and redo sit at the left above the island.
+- Selecting something on a phone raises a half-height drawer from the bottom once you let go: stroke, fill and stroke width, duplicate, delete, and More for the engine's full property panel. It covers the tool island until you swipe it down or tap its handle. Tap the selection again to bring it back. If the drawer would cover the selection, the canvas moves up so it stays in view. The drawer needs the engine shell patch, and older engine copies keep the engine's own row.
+- The first time a pen touches a phone board, pen mode turns on and a pen box appears at the left: pen, highlighter, eraser, lasso and three colors. Fingers then move the canvas. Tap "Finger pans" to turn pen mode off and go back to the tool island. The choice is remembered on the device, not in the file, so other boards open the same way. Finger-only phones never see the pen box, and tablets are unchanged.
+- `Canvas` accepts `shellMode` (`'head' | 'page'`, default `'head'`) next to `registerShell`. With `'page'` the host shows the board's menu in its own page menu, as on the Forsion phone layout: the canvas hides its top buttons (menu, library, pen mode) and adds `menuItems()` to the shell handle. Each row has an id, label, icon, on state and section: export image, copy as PNG, find, library, grid, snap, view mode, and "Canvas and paper", which opens a drawer with the canvas color and the paper settings. The floating bar, side "+" handles and right panel stay off in this mode. A phone with `registerShell` but no `'page'` keeps its own menu button, and `'page'` counts only on phones: a tablet keeps its own menu.
+
 ## 0.2.0
 
 - The top toolbar sits in the same rounded island as the bottom bars. The host's note-header strip no longer paints a square block over it.

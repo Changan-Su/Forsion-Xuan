@@ -9,6 +9,6 @@ installPenInput()
 if (g.__forsionPenPatch !== 5) console.warn('[board] 白板引擎副本的手写笔补丁过期，重跑 node build/copy-excalidraw-assets.cjs')
 if (!g.__forsionTextPatch) console.warn('[board] 白板引擎副本没打文案补丁(菜单还是「拷贝 / 复制」),重跑 node build/copy-excalidraw-assets.cjs')
 // 外壳补丁(build/engine.cjs 的 SHELL_PATCHES)不在:宿主外壳照样能挂,只是浮条 / 「+」/ 右栏属性 / 素材库按钮不出
-if (g.__forsionShellPatch !== 2) console.warn('[board] 白板引擎副本没打外壳补丁(浮条 / 右栏属性不可用),重跑 npm run build')
+if (g.__forsionShellPatch !== 4) console.warn('[board] 白板引擎副本没打外壳补丁(浮条 / 右栏属性不可用),重跑 npm run build')
 
 export const { Excalidraw, MainMenu, Footer, serializeAsJSON, serializeLibraryAsJSON, restoreElements, newElementWith, CaptureUpdateAction, exportToSvg, getCommonBounds } = lib

@@ -16,7 +16,7 @@ import { newBoardUi, sameBoardUi, type BoardUi } from './boardUi'
 import ViewIsland, { type ViewToggle } from './ViewIsland'
 import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
-import { ClipboardCopy, Eye, Grid3x3, Keyboard, Layers, Magnet } from 'lucide-react'
+import { ClipboardCopy, Eye, Grid3x3, ImageDown, Keyboard, Layers, Library, Magnet, Palette, Search } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
@@ -26,7 +26,15 @@ import { useBoardShell } from './shell/useBoardShell'
 import LibraryPanel, { LibraryFeed } from './shell/LibraryPanel'
 import FloatBar from './shell/FloatBar'
 import PlusHandles from './shell/PlusHandles'
+import PhoneToolbar from './phone/PhoneToolbar'
+import PhoneDrawer from './phone/PhoneDrawer'
+import PenBox from './phone/PenBox'
+import Sheet from './phone/Sheet'
+import { phoneMenuItems, shellKindOf, type MenuId } from './phone/menu'
+import { penPrefOf, penSeed, readPenPref, writePenPref } from './phone/penMemory'
+import type { BoardMenuItem } from './canvasTypes'
 import './shell/shell.css'
+import './phone/phone.css'
 import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
@@ -74,7 +82,16 @@ registerMessages({
   'excalicanvas.propsEmpty': { zh: '选中对象或选一个画图工具后在这里改属性', en: 'Select something or pick a drawing tool to edit its properties here' },
   // 引擎那句(hints.canvasPanning)教的是鼠标中键 / 空格拖动;触屏上换这句(见 data-touch-hint)
   'excalicanvas.panHintTouch': { zh: '双指拖动或捏合，移动和缩放画布', en: 'Drag or pinch with two fingers to move and zoom' },
+  // 手机单列壳页面「⋯」的行(phone/menu.ts)与「画布与纸张」抽屉
+  'phoneboard.export': { zh: '导出图片', en: 'Export image' },
+  'phoneboard.find': { zh: '查找', en: 'Find' },
+  'phoneboard.library': { zh: '素材库', en: 'Library' },
+  'phoneboard.canvas': { zh: '画布与纸张', en: 'Canvas and paper' },
 })
+
+const MENU_ICONS: Partial<Record<MenuId, BoardMenuItem['icon']>> = {
+  export: ImageDown, 'copy-png': ClipboardCopy, find: Search, library: Library, grid: Grid3x3, snap: Magnet, view: Eye, canvas: Palette,
+}
 
 /** 提示行出过没有(本机)。hintShown = 本窗口已经出过 / 正在出,别的画布不再出。 */
 const HINT_KEY = 'amx.boardHintSeen'
@@ -243,6 +260,7 @@ export default function ExcalidrawCanvas({
   preview = false,
   chrome = 'full',
   registerShell,
+  shellMode,
   onRequestProps,
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
@@ -380,17 +398,75 @@ export default function ExcalidrawCanvas({
     if (fullRef.current && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
   }, [])
   const phone = api?.getEditorInterface().formFactor === 'phone'
-  /** 宿主外壳(方案 B + D)总开关:浮条、四边「+」、菜单 / 素材库交给宿主都看它。手机档 / Desk 磁贴 / 只读分享页不接。
-   *  嵌入卡(chrome === 'embed')本来不传 registerShell,这里再与上 !embed 兜底。 */
-  const shellUi = !!registerShell && !phone && !preview && !viewMode && !embed
+  /** 整页白板(不是 Desk 磁贴 / 只读分享页 / 笔记里的嵌入卡)。 */
+  const fullChrome = !preview && !viewMode && !embed
+  /** 宿主外壳的形态(规则见 phone/menu.ts 的 shellKindOf)。嵌入卡(chrome === 'embed')本来不传 registerShell,fullChrome 再与上 !embed 兜底。 */
+  const shellKind = shellKindOf({ registered: !!registerShell, fullChrome, mode: shellMode, phone })
+  /** 此刻是不是页面外壳:宿主菜单里那一行可能是转屏前开出来的(原生半屏还开着),点到时已不是 'page' 就不认 */
+  const pageShell = useRef(false)
+  pageShell.current = shellKind === 'page'
+  /** 方案 B + D 的那一套:浮条、四边「+」、右栏属性、素材库标签、菜单交给头行「⋯」。 */
+  const shellUi = shellKind === 'head'
+  /** 方案手机 B:底部 8 格工具岛、选中后的属性抽屉、笔盒。跟引擎 formFactor 走,和宿主接不接菜单无关。 */
+  const phoneUi = phone && fullChrome
   const [feed] = useState(() => new LibraryFeed())
-  const { propsRoot, propsSlot, libs } = useBoardShell({ api, enabled: shellUi, registerShell, dark: theme === 'dark', hostZoom, full })
+  // 页面「⋯」的行:宿主每次开菜单现取 —— 读的都是此刻的值(ref / getAppState),不靠画布重渲
+  const menuRef = useRef<() => BoardMenuItem[]>(() => [])
+  const pageItems = useCallback(() => menuRef.current(), [])
+  const { propsRoot, propsSlot, libs } = useBoardShell({
+    api, enabled: !!shellKind, registerShell, dark: theme === 'dark', hostZoom, full, menuItems: shellKind === 'page' ? pageItems : undefined,
+  })
   // 右栏属性面板里也要笔排 / 形状 / 线切换(第二个锚点,各 portal 一份)
   const propsAnchor = useEngineAnchor(propsSlot, '.Island > .selected-shape-actions', 'amx-panel-slot')
   /** 画布底色此刻是不是「跟纸面」(transparent):外壳菜单里那一项打勾。setState 同值不重渲。 */
   const [paperBg, setPaperBg] = useState(false)
   // 浮条要宿主的两件部件 + 引擎外壳补丁;缺一样就不出,选中后左侧引擎面板照旧出
   const floatBar = shellUi && !!OverlayAt && !!SelectionBar && !!shellEngine(api)
+
+  // ── 方案手机 B ──
+  /** 工具岛最后一格「⋯」开着(状态放画布:工具岛 portal 进引擎 DOM,引擎重挂时会卸载重建) */
+  const [phoneMore, setPhoneMore] = useState(false)
+  /** 「画布与纸张」抽屉(页面「⋯」里那一行开) */
+  const [canvasSheet, setCanvasSheet] = useState(false)
+  /** 选中抽屉「更多」页的引擎面板容器:PhoneDrawer 登记完调这里,画布重渲一次,引擎底栏才把面板 portal 过去(同右栏属性) */
+  const [, setDrawerSlot] = useState<HTMLElement | null>(null)
+  const gridRef = useRef(grid)
+  gridRef.current = grid
+  const togglePen = useCallback(() => toggleView('pen'), [toggleView])
+  menuRef.current = (): BoardMenuItem[] => {
+    if (!api || shellKind !== 'page') return []
+    const st = api.getAppState()
+    const engine = shellEngine(api)
+    return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, engine: !!engine }, t, MENU_ICONS, (id) => {
+      if (!alive.current || !pageShell.current) return
+      if (id === 'export') api.updateScene({ appState: { openDialog: { name: 'imageExport' } } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
+      else if (id === 'copy-png') engine?.run('copyAsPng')
+      else if (id === 'find') engine?.run('searchMenu')
+      else if (id === 'library') api.toggleSidebar({ name: 'default', tab: 'library' })
+      else if (id === 'grid') gridRef.current.set({ on: !gridRef.current.model.on })
+      else if (id === 'snap' || id === 'view') toggleView(id)
+      else if (id === 'canvas') setCanvasSheet(true)
+    })
+  }
+  // 宿主撤掉页面外壳(转成横屏)/ 换成别的形态:抽屉跟着收
+  useEffect(() => {
+    if (shellKind !== 'page') setCanvasSheet(false)
+  }, [shellKind])
+  // 笔模式的设备偏好(phone/penMemory.ts):挂载时把记住的种回去(连 penDetected 一起,否则引擎碰到笔又替用户打开),之后跟着记
+  useEffect(() => {
+    if (!api || !phoneUi) return
+    const pen = penSeed(readPenPref())
+    if (!pen) return
+    // 种了 penDetected,引擎第一次落笔时「笔触改成随压感(variable)」那一步就不走了:文件没存过笔触的,这里替它补上
+    const stored = (seed.data as ExcalidrawInitialDataState).appState?.currentItemStrokeVariability
+    api.updateScene({ appState: { ...pen, ...(stored ? {} : { currentItemStrokeVariability: 'variable' }) } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
+  }, [api, phoneUi]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!phoneUi) return
+    const p = penPrefOf({ penMode: ui.pen, penDetected: ui.penDetected })
+    if (p) writePenPref(p)
+  }, [phoneUi, ui.pen, ui.penDetected])
+  const penBox = phoneUi && ui.pen && !ui.view
 
   // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
   useEffect(() => setBoardSignalTheme(theme), [theme])
@@ -787,16 +863,20 @@ export default function ExcalidrawCanvas({
     if (!el || !api || typeof ResizeObserver === 'undefined') return
     const fit = (): void => {
       el.removeAttribute('data-cap-row')
+      // 页面外壳(手机单列壳):顶上没有汉堡钮这一排要挪,胶囊也不归这里封顶 —— 宿主那边登记着页面「⋯」的行,
+      // 两边同一个 where 后登记的赢、不合并,这里再登记 capLeftMax 会把那批行盖掉
+      if (pageShell.current) { setCapMax(0); return }
       const top = el.closest(".mb-shell[data-native-chrome][data-wide] .mb-main > .mb-view[data-view='amadeus-drawing']") && el.querySelector<HTMLElement>('.App-menu_top')
       const island = top && top.querySelector<HTMLElement>(':scope > .shapes-section')
+      // 菜单钮可能被外壳藏了(display:none,宽 0):当它不存在,只排工具岛
       const menu = top && top.querySelector<HTMLElement>('.main-menu-trigger')
       const w = el.getBoundingClientRect().width
-      if (!top || !island || !menu || !w) { setCapMax(0); return }
+      if (!top || !island || !w) { setCapMax(0); return }
       const css = getComputedStyle(el)
       const capL = Number(css.getPropertyValue('--nc-capl-w')) || 0
       const capR = Number(css.getPropertyValue('--nc-capr-w')) || 0
       const iw = island.getBoundingClientRect().width
-      const mw = menu.getBoundingClientRect().width
+      const mw = menu?.offsetWidth ? menu.getBoundingClientRect().width : 0
       const max = Math.floor(w - capR - iw - mw - 48)
       if (max < CAP_FLOOR) { el.dataset.capRow = 'off'; setCapMax(0); return }
       setCapMax(max)
@@ -809,8 +889,8 @@ export default function ExcalidrawCanvas({
     if (island) ro.observe(island)
     if (capProbeRef.current) ro.observe(capProbeRef.current)
     return () => { ro.disconnect(); setCapMax(0) }
-  }, [api])
-  useNativeChromeExtras(capMax > 0 ? { where: 'main', capLeftMax: capMax } : null)
+  }, [api, shellKind])
+  useNativeChromeExtras(capMax > 0 && shellKind !== 'page' ? { where: 'main', capLeftMax: capMax } : null)
 
   // 空白处右键按住拖 = 平移、没拖松开才弹引擎的画布菜单(10-24 三张画布统一,做法与边界见 rightPan.ts)
   useEffect(() => {
@@ -825,7 +905,9 @@ export default function ExcalidrawCanvas({
     <div
       className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
       data-chrome={embed ? 'embed' : undefined}
-      data-shell={shellUi || undefined}
+      data-shell={shellKind ?? undefined}
+      data-phone={phoneUi || undefined}
+      data-penbox={penBox || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
@@ -958,6 +1040,30 @@ export default function ExcalidrawCanvas({
               <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
+        {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
+            (同汉堡菜单里那一项,能输色值、开调色板;查看模式下它自己不出)。「跟纸面」一项在它前面,查看模式下同样不给改。 */}
+        {shellKind === 'page' && root &&
+          createPortal(
+            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t('phoneboard.canvas')} testId="board-phone-canvas">
+              {!ui.view && (
+                <div className="amx-drawer-row">
+                  <button type="button" className="amx-drawer-chip" data-on={paperBg || undefined} aria-pressed={paperBg} data-board-paperbg
+                    onClick={() => {
+                      if (!api || api.getAppState().viewModeEnabled) return
+                      api.updateScene({ appState: { viewBackgroundColor: PAPER_BACKGROUND }, captureUpdate: CaptureUpdateAction.IMMEDIATELY })
+                    }}>
+                    <Layers size={16} />
+                    <span>{t('excalicanvas.paperBg')}</span>
+                  </button>
+                </div>
+              )}
+              <div className="amx-sheet-engine">
+                <MainMenu.DefaultItems.ChangeCanvasBackground />
+              </div>
+              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
+            </Sheet>,
+            root,
+          )}
         {!viewMode && !phone && !embed && (
           <Footer>
             <ViewIsland
@@ -983,7 +1089,16 @@ export default function ExcalidrawCanvas({
         )}
       {/* 自建工具胶囊。塞进引擎那张已经定好位的 Island(`.App-toolbar`)里,它自己的按钮用 CSS 藏掉 ——
           定位/圆角/投影/HintViewer 全部白捡。引擎的工具栏为什么不能直接改:见 BoardToolbar.tsx。 */}
-      {toolbarAnchor && !embed && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && !embed && !phoneUi && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {/* 手机档:底部 8 格工具岛(方案手机 B) */}
+      {toolbarAnchor && phoneUi &&
+        createPortal(<PhoneToolbar api={api} ui={ui} refs={toolRefs} open={phoneMore} onToggle={setPhoneMore} onPen={togglePen} />, toolbarAnchor)}
+      {/* 手机档:选中后贴底的属性抽屉、笔模式的侧边笔盒、页面「⋯」开的「画布与纸张」抽屉 */}
+      {phoneUi && api && root && hostRef.current && shellEngine(api) && (
+        <PhoneDrawer api={api} root={root as HTMLElement} host={hostRef.current} dark={theme === 'dark'} onSlot={setDrawerSlot} />
+      )}
+      {penBox && api && root && <PenBox api={api} root={root as HTMLElement} ui={ui} refs={toolRefs} dark={theme === 'dark'} onPenOff={togglePen} />}
+
       {toolbarAnchor && embed &&
         createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
       {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
@@ -1084,12 +1199,15 @@ function BoardPanel({
   uiMode,
   onUiMode,
   showUiMode,
+  showReset = true,
 }: {
   settings: BoardSettings
   onSettings: (patch: Partial<BoardSettings>) => void
   uiMode: BoardUiMode
   onUiMode: (v: BoardUiMode) => void
   showUiMode: boolean
+  /** 工具栏「恢复默认顺序」:手机的工具岛不看全局顺序,「画布与纸张」抽屉里不出 */
+  showReset?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const patch = onSettings
@@ -1140,7 +1258,7 @@ function BoardPanel({
           </div>
         </>
       )}
-      <ToolbarResetRow />
+      {showReset && <ToolbarResetRow />}
     </div>
   )
 }

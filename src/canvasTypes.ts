@@ -28,9 +28,16 @@ export interface CanvasProps {
    *  右侧素材库触发钮,只留左下撤销 / 重做;挂载那一刻按全部内容适配一次(同 preview 的算法与边距),
    *  之后尺寸 / 内容再变都不重新适配,也不读 initialViewport。滚轮照引擎缺省。 */
   chrome?: 'full' | 'embed'
-  /** 宿主画外壳(方案 B + D)。给了:画布藏掉自己的汉堡钮和素材库钮,出选区浮条与四边「+」,并注册一个句柄;
-   *  没给:老的画布内外壳(嵌入卡就是这样)。手机档 / preview / viewMode 忽略它。返回值 = 注销。 */
+  /** 宿主画外壳。给了:画布藏掉自己的汉堡钮和素材库钮,并注册一个句柄;没给:老的画布内外壳(嵌入卡就是这样)。
+   *  画什么看 shellMode。preview / viewMode / 嵌入卡忽略它;手机档(引擎 formFactor 'phone')只认 shellMode 'page'。返回值 = 注销。 */
   registerShell?: (shell: BoardShell) => () => void
+  /** 外壳交给宿主的哪种界面(只在给了 registerShell 时有意义)。
+   *  'head'(缺省)= 桌面主区的视图头行「⋯」+ 右栏(方案 B + D:toggleMenu、右栏属性、素材库标签、选区浮条、四边「+」)。
+   *  'page' = 手机单列壳的页面「⋯」(方案手机 B):画布藏掉自己顶上的汉堡钮 / 素材库钮 / 笔模式钮,菜单行经
+   *  BoardShell.menuItems() 交给宿主画;浮条、四边「+」、右栏都不接。宿主只在它的页面「⋯」此刻真会列出这些行时才传 'page'
+   *  (Genesis:usePhoneForm()),转成横屏 / 抽屉形态时撤掉,画布当场退回自己的汉堡钮。老画布不认这个值:手机上照旧自带汉堡钮。
+   *  'page' 只在手机档生效:平板(宿主可能也当它是手机形态,比如竖屏)不注册句柄、汉堡钮照旧,宿主拿不到句柄就不列行。 */
+  shellMode?: 'head' | 'page'
   /** 浮条「⋯」:请宿主在右栏开完整属性。没给 = 浮条「⋯」改成在画布左侧露出引擎属性面板(开关)。 */
   onRequestProps?: () => void
 }
@@ -43,6 +50,22 @@ export interface BoardShell {
   setPropsHost(el: HTMLElement | null): void
   /** 把本画布的素材库界面挂进 el(右栏标签),返回卸载。素材库就是引擎这块画布自己那份(每块白板一份、不落盘)。 */
   mountLibrary(el: HTMLElement): () => void
+  /** shellMode 'page' 的菜单行(原汉堡菜单 + 素材库):宿主每次打开页面「⋯」时现取一次(开关的勾跟着变),点了调 run。
+   *  'head' 外壳不给;老画布没有这个方法 —— 宿主按有无特征检测,没有就不列。 */
+  menuItems?(): BoardMenuItem[]
+}
+
+/** 页面「⋯」里的一行(BoardShell.menuItems)。形状照 Genesis 的 NativeChromePageAction:原生半屏只画图标、文字和勾。 */
+export interface BoardMenuItem {
+  /** 稳定 id:export / copy-png / find / library / grid / snap / view / canvas(画布与纸张…) */
+  id: string
+  label: string
+  icon?: import('react').ComponentType<{ size?: number }>
+  /** 开关项此刻开着(画勾);不是开关项不给 */
+  on?: boolean
+  /** 同号一节,号小在前 */
+  section?: number
+  run(): void
 }
 
 /** Second argument of the registerApplier callback.
