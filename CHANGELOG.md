@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Choose colors and widths next to the drawing tools. Select the active pen again to change brushes, or the highlighter to change its tip. On phones the shortcuts sit above the bottom controls.
+- Keep separate colors for pens, highlighters, lines, shape strokes and fills. Save custom colors in a shared local palette and reorder each tool's shortcuts independently.
+- Restore handwriting and highlighter settings when reopening a board, including highlighters saved while another tool was active.
+
 ## 0.2.2
 
 - When the agent starts drawing in an empty view, the whiteboard keeps the whole drawing in view as it grows. Pan or zoom to take control for the rest of the turn.
