@@ -3,7 +3,7 @@
  * Backs `npm run smoke:agent` and the live-model board harness. Keep this API stable.
  *
  *   const { openAgentPage } = require('<Forsion-Xuan checkout>/build/agent-page.cjs')   // by path; not in the npm package
- *   const page = await openAgentPage({ assetsDir, headless = true })
+ *   const page = await openAgentPage({ assetsDir, headless = true, phone = false })
  *   await page.edit(scene, req)        → XuanAgentCore.edit result { scene, idMap, changed, issues, errors }
  *   await page.render(scene, opts)     → { dataUrl, width, height } | null   (XuanAgentCore.render)
  *   await page.check(scene, onlyIds)   → BoardLayoutIssue[]                  (XuanAgentCore.check)
@@ -88,7 +88,7 @@ const host = {
 window.__xuanReady = ForsionXuanRenderer.open(host).then(r => { window.__xuan = r; return r.agent && r.agent.version })
 </script></body></html>`
 
-async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true } = {}) {
+async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true, phone = false } = {}) {
   for (const f of ['renderer.js', 'renderer.css', 'excalidraw.js', 'excalidraw.css', 'fonts']) {
     if (!fs.existsSync(path.join(assetsDir, f))) throw new Error(`${path.join(assetsDir, f)} missing; run npm run build`)
   }
@@ -103,7 +103,8 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
       throw error
     }
   }
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US' })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US',
+    ...(phone ? {viewport:{width:390,height:844},screen:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36',hasTouch:true} : {}) })
   const shim = hostShim()
   const errors = []
   await context.route('**/*', async (route) => {
@@ -140,9 +141,10 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
         window.__sentToAgent = []
         if (window.__canvasRoot) window.__canvasRoot.unmount()
         window.__canvasCamera = null
+        window.__tools = {...o.tools}
         const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
         root.render(H.React.createElement(window.__xuan.Canvas, {
-          initialData: s, theme: 'light', langCode: 'en', settings, onSettings() {},
+          initialData: s, theme: 'light', langCode: 'en', settings, initialTools:o.tools, onSettings(patch) {if(patch.tools) Object.assign(window.__tools,patch.tools)},
           ...(o.viewport ? { initialViewport: o.viewport } : {}),
           ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
           onViewportChange(view) { window.__canvasCamera = view },

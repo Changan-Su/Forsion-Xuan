@@ -1,0 +1,134 @@
+.amx-boardhost[data-ink] .excalidraw .selected-shape-actions-container,
+.amx-boardhost[data-ink] .excalidraw .mobile-shape-actions > :is(.amx-vsa-props, .amx-panel-slot) {
+  display: none !important;
+}
+.amx-boardhost .excalidraw .amx-ink {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--zIndex-ui-bottom, 60);
+  max-width: calc(100% - 12px);
+  width: max-content;
+  color: var(--text, #222);
+  font: var(--menu-text-size, 14px)/1.4 var(--font-ui, sans-serif);
+  pointer-events: auto;
+}
+.amx-boardhost .excalidraw .amx-ink[data-phone] {
+  top: auto;
+  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+.amx-boardhost[data-penbox] .excalidraw .amx-ink[data-phone] {
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+}
+.amx-ink :is(.ink-strip, .ink-menu) {
+  padding: 6px;
+  background: var(--surface-menu, var(--island-bg-color, #fff));
+  box-shadow: var(--card-shadow, var(--shadow-island));
+  border-radius: var(--radius-lg, 16px);
+  backdrop-filter: var(--surface-blur, none);
+  box-sizing: border-box;
+}
+.amx-ink :is(.ink-strip, .ink-row, .ink-grid) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.amx-ink .ink-strip {
+  max-width: 100%;
+}
+.amx-ink .ink-menu {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(274px, var(--ink-width, 90vw));
+  padding: 12px;
+  overflow: auto;
+  max-height: min(440px, var(--ink-height, 50vh));
+  overscroll-behavior: contain;
+}
+.amx-ink[data-phone] .ink-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.amx-ink .ink-grid {
+  flex-wrap: wrap;
+}
+.amx-ink .ink-row {
+  justify-content: space-between;
+}
+.amx-ink small {
+  display: block;
+  margin: 7px 4px;
+  color: var(--text-secondary, inherit);
+}
+.amx-ink strong {
+  margin-inline: 5px;
+}
+.amx-ink input {
+  width: 84px;
+  min-width: 0;
+  padding: 5px;
+  border: none;
+  background: var(--sidebar-bg, #eee);
+  color: inherit;
+  border-radius: var(--radius-sm, 8px);
+  font: inherit;
+}
+.amx-ink input[type='color'] {
+  width: 34px;
+  height: 32px;
+  padding: 2px;
+}
+.amx-ink button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 34px;
+  gap: 6px;
+  border: 0;
+  padding: 4px 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  border-radius: var(--radius-md, 10px);
+  white-space: nowrap;
+}
+.amx-ink button:disabled {
+  opacity: 0.45;
+}
+.amx-ink[data-writing] .ink-strip button,
+.amx-ink button.ink-swatch {
+  width: 34px;
+  padding: 0;
+}
+.amx-ink button:is(:hover, [aria-pressed='true']) {
+  background: var(--accent-light, #8882);
+}
+.amx-ink button.ink-choice {
+  justify-content: space-between;
+  width: 100%;
+}
+.amx-ink .ink-dot {
+  display: block;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  border-radius: 100%;
+  box-shadow: inset 0 0 0 1px #8883;
+}
+.amx-ink .ink-line {
+  width: 20px;
+  background: currentColor;
+  border-radius: 1em;
+}
+.amx-ink [aria-pressed='true'] .ink-dot {
+  outline: 1.5px solid currentColor;
+  outline-offset: 2px;
+}
+.amx-ink [data-slot] {
+  touch-action: none;
+}
