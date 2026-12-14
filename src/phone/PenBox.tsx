@@ -60,7 +60,7 @@ export default function PenBox({ api, root, ui, refs, dark, onPenOff }: {
           onClick={() => api.setActiveTool({ type: 'lasso' } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0])}>
           <Lasso size={18} />
         </button>
-        {engine && (
+        {engine && ui.tool !== 'freedraw' && (
           <>
             <span className="amx-penbox-sep" aria-hidden />
             {PEN_COLORS.map((c) => (

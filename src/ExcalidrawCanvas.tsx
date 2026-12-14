@@ -7,7 +7,10 @@ import type { CanvasProps } from './canvasTypes'
 import { Excalidraw, MainMenu, Footer, serializeAsJSON, restoreElements, newElementWith, CaptureUpdateAction, getCommonBounds } from './forkRuntime'
 import { getBoardUiMode, setBoardUiMode, subscribeBoardUiMode, type BoardUiMode } from './boardUiMode'
 import { captureFileTools, changedFileTools, readToolSeed } from './fileTools'
-import { newPenState, usePenRestore } from './PenRow'
+import { newPenState } from './PenRow'
+import InkBar from './InkBar'
+import { useInk } from './useInk'
+import { channelFor } from './inkPalette'
 import BoardToolbar, { LINE_MEMBERS, SHAPE_MEMBERS, activateTool, type LineMember, type ShapeMember, type ToolRefs } from './BoardToolbar'
 import PanelExtras from './PanelExtras'
 import EmbedToolbar from './EmbedToolbar'
@@ -308,7 +311,8 @@ export default function ExcalidrawCanvas({
     'amx-panel-slot',
   )
   useBoardPortalRoots(hostZoom)
-  usePenRestore(api, ui.tool, ui.snapshot, penState)
+  const ink = useInk(preview || viewMode ? null : api, ui.tool, toolRefs, initialTools, onSettings)
+  const showInk = !preview && !viewMode && !ui.view && !ui.zen && !!channelFor(ui.tool,false)
   const grid = useBoardGrid(api, ui, settings, onSettings, hostRef)
 
   /** 视图岛的四个开关。直接改 appState,**不传受控 prop**(传了引擎对应的快捷键 / 右键项就失效)。
@@ -922,6 +926,7 @@ export default function ExcalidrawCanvas({
       className="amx-boardhost" ref={hostRef} data-full={full || undefined} data-preview={preview || undefined} data-nc-caps="" data-hint={hint || undefined}
       data-chrome={embed ? 'embed' : undefined}
       data-shell={shellKind ?? undefined}
+      data-ink={showInk && ui.tool === 'freedraw' || undefined}
       data-phone={phoneUi || undefined}
       data-penbox={penBox || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
@@ -1120,9 +1125,10 @@ export default function ExcalidrawCanvas({
 
       {toolbarAnchor && embed &&
         createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
-      {/* 笔预设 / 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
-      {panelAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, panelAnchor)}
-      {propsAnchor && createPortal(<PanelExtras api={api} ui={ui} pen={penState} group={groupState} />, propsAnchor)}
+      {showInk && api && root && !phoneMore && createPortal(<InkBar key={ui.tool + penState.current.active} api={api} ink={ink} nib={penState.current.active} tool={ui.tool} dark={theme === 'dark'} phone={phone} />, root)}
+      {/* 形状 / 线的切换 —— 收在左侧属性面板里(用户口径的「二级菜单」)。 */}
+      {panelAnchor && createPortal(<PanelExtras api={api} ui={ui} group={groupState} />, panelAnchor)}
+      {propsAnchor && createPortal(<PanelExtras api={api} ui={ui} group={groupState} />, propsAnchor)}
       {/* 右栏属性的空态:没选中、选择工具时引擎不画面板(显隐门不动),容器是空的 → 这句话(CSS 按 :empty 显隐) */}
       {propsRoot && createPortal(<p className="amx-props-empty">{t('excalicanvas.propsEmpty')}</p>, propsRoot)}
       {/* 右栏「素材库」标签:宿主给的挂载点,从画布这棵树 portal 进去(吃得到宿主的界面语言,见 useBoardShell) */}

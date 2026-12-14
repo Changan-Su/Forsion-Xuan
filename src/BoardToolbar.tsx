@@ -32,7 +32,7 @@ import {
   Type,
   Zap,
 } from 'lucide-react'
-import { clearPen, pickPen, type PenState } from './PenRow'
+import type { PenState } from './PenRow'
 import {
   digitFor,
   getToolbarLayout,
@@ -93,6 +93,7 @@ export const LINE_LABELS: Record<LineMember, string> = {
 }
 
 export type ToolRefs = {
+  ink?: (highlight: boolean) => void
   pen: React.RefObject<PenState>
   group: React.RefObject<GroupState>
 }
@@ -129,15 +130,8 @@ export function activateTool(id: ToolId, api: ExcalidrawImperativeAPI, refs: Too
       api.setActiveTool({ type: refs.group.current.line })
       return
     case 'freedraw':
-      // ⚠️ 只有这颗清笔。「画笔」≠「荧光笔」,带着荧光参数进普通自由画笔就分不出这两颗按钮了。
-      //    别顺手给别的工具也加上 clearPen —— 那会打死插件的 freedrawOnly 语义:选了荧光笔再去画
-      //    个矩形,本该只是**临时**把颜色还回去(usePenRestore 干的),切回画笔时荧光笔自己回来;
-      //    清掉就再也回不来了(2026-08-14 被 L16 抓到过一次)。
-      clearPen(api, refs.pen)
-      api.setActiveTool({ type: 'freedraw' })
-      return
     case 'highlighter':
-      pickPen(api, refs.pen, 'highlighter')
+      refs.ink?.(id === 'highlighter')
       return
     default:
       api.setActiveTool({ type: id })

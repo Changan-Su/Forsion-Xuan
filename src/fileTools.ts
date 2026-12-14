@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { AppState, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
 import { LINE_MEMBERS, SHAPE_MEMBERS, newGroupState, type GroupState } from './BoardToolbar'
 import { highlighterPalette, type PenState } from './PenRow'
-import { PEN_ORDER, PENS } from './pens'
+import { BOARD_PEN_ORDER, PENS } from './pens'
 
 const color = z.string().max(128)
 const width = z.number().nonnegative().nullable()
@@ -45,7 +45,7 @@ const propertyKeys = Object.keys(properties) as (keyof typeof properties)[]
 const schema = z.object({
   ...properties,
   tool: z.enum(['selection', 'lasso', 'freedraw', 'rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'text', 'frame', 'hand', 'eraser', 'bucketfill']),
-  locked: z.boolean(), pen: z.enum(PEN_ORDER).nullable(), roundCap: z.boolean().nullable(),
+  locked: z.boolean(), pen: z.enum(BOARD_PEN_ORDER).nullable(), roundCap: z.boolean().nullable(),
   parkedPen: penSnapshot, shape: z.enum(SHAPE_MEMBERS), line: z.enum(LINE_MEMBERS),
 }).partial()
 
