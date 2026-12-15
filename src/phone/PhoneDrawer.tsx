@@ -95,21 +95,22 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
   useEffect(() => setPage('quick'), [ids])
 
   // 抽屉升起时盖住了选区(选中的东西在屏幕下半):把画布往上推,让选区露在抽屉上方。只在这一组选区第一次升起时推一次,
-  // 之后用户自己平移就不再管;不进撤销栈。抽屉的高要等它画出来才知道(下一帧量)。
+  // 之后用户自己平移就不再管;不进撤销栈。等选区抽屉挂上后再量它的高度。
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const nudged = useRef<string | null>(null)
   const open = !!model && model.ids !== collapsed
   useEffect(() => {
-    if (!open || !ids || nudged.current === ids) return
-    nudged.current = ids
+    if (!open || !ids || !panel || nudged.current === ids) return
     const id = requestAnimationFrame(() => {
-      const sheet = root.querySelector<HTMLElement>('.amx-sheet')
       const m = modelRef.current
-      if (!sheet || !m) return
+      const panelHeight = panel.offsetHeight
+      if (!panelHeight || m?.ids !== ids) return
+      nudged.current = ids
       const st = api.getAppState() as unknown as { scrollX: number; scrollY: number; zoom: { value: number } }
       const v = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
       const top = sceneToLocal(m.bounds[0], m.bounds[1], v).y
       const bottom = sceneToLocal(m.bounds[2], m.bounds[3], v).y
-      const room = root.clientHeight - sheet.offsetHeight - 24 // 抽屉上沿再留一点
+      const room = root.clientHeight - panelHeight - 24 // 抽屉上沿再留一点
       const over = bottom - room
       if (over <= 0) return
       // 推上去之后选区上沿别顶出屏幕上边(选区比空出来的地方还高时,只推到上沿贴顶)
@@ -117,7 +118,7 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
       if (dy > 0) api.updateScene({ appState: { scrollY: st.scrollY - dy / v.zoom } as never, captureUpdate: CaptureUpdateAction.NEVER })
     })
     return () => cancelAnimationFrame(id)
-  }, [open, ids, api, root])
+  }, [open, ids, panel, api, root])
 
   // 收起后再点一下选中的东西 = 重新升起。等引擎处理完这一下(下一帧)再看选区还是不是那一组。
   useEffect(() => {
@@ -218,7 +219,7 @@ export default function PhoneDrawer({ api, root, host, dark, onSlot }: {
     </>
   )
   return createPortal(
-    <Sheet open={open} onClose={() => model && setCollapsed(model.ids)} label={t('phoneboard.drawer')} testId="board-phone-drawer" page={page}>
+    <Sheet open={open} onClose={() => model && setCollapsed(model.ids)} label={t('phoneboard.drawer')} testId="board-phone-drawer" page={page} panelRef={setPanel}>
       {body}
     </Sheet>,
     root,

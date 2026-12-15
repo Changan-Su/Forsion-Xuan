@@ -38,7 +38,8 @@
     "test": "node --test test/*.test.cjs",
     "prepack": "npm run typecheck && npm run build && npm test",
     "typecheck": "tsc --noEmit",
-    "smoke:agent": "node build/agent-smoke.cjs"
+    "smoke:agent": "node build/agent-smoke.cjs",
+    "smoke:phone-drawer": "node build/phone-drawer-smoke.cjs"
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "npm:@zsviczian/excalidraw@0.18.122",
