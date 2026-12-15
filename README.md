@@ -10,4 +10,6 @@ The npm package is `@forsion/xuan`. Both a drawing and a PDF annotation request 
 
 Use Node 22 or later and run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test`. The build pins the upstream fork, checks every engine patch, and generates the renderer and offline assets. The npm archive carries prebuilt assets. Keep the package and manifest versions in sync. Use `npm pack` to produce the tested release archive and `npm publish <archive> --access public` to publish it.
 
+After building, run `npm run smoke:phone-drawer` to check lower and upper selections and reopening the drawer in headless Chromium.
+
 The renderer contract is version 1. A change requiring a newer Forsion host also needs a corresponding `minAppVersion` in the manifest.

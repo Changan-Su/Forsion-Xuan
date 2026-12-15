@@ -39,6 +39,7 @@
     "prepack": "npm run typecheck && npm run build && npm test",
     "typecheck": "tsc --noEmit",
     "smoke:agent": "node build/agent-smoke.cjs",
+    "smoke:phone-drawer": "node build/phone-drawer-smoke.cjs",
     "smoke:phone-pen": "node build/phone-pen-smoke.cjs"
   },
   "devDependencies": {

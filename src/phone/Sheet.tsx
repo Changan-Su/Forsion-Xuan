@@ -10,7 +10,7 @@ import { reducedMotion, useI18n } from '@xuan/host'
 const CLOSE_DRAG = 48
 const LEAVE_MS = 120
 
-export default function Sheet({ open, onClose, label, testId, page, children }: {
+export default function Sheet({ open, onClose, label, testId, page, panelRef, children }: {
   open: boolean
   onClose: () => void
   /** 读屏名 */
@@ -18,6 +18,7 @@ export default function Sheet({ open, onClose, label, testId, page, children }: 
   testId: string
   /** 抽屉里的分页(选中抽屉的 quick / full),写在 data-page 上给样式与仪器 */
   page?: string
+  panelRef?: React.Ref<HTMLDivElement>
   children: React.ReactNode
 }): React.JSX.Element | null {
   const { t } = useI18n()
@@ -42,7 +43,6 @@ export default function Sheet({ open, onClose, label, testId, page, children }: 
     }, LEAVE_MS)
     return () => window.clearTimeout(id)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-  const ref = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; y: number } | null>(null)
   const [dy, setDy] = useState(0)
   if (!shown) return null
@@ -68,7 +68,7 @@ export default function Sheet({ open, onClose, label, testId, page, children }: 
   }
   return (
     <div
-      ref={ref}
+      ref={panelRef}
       className="amx-sheet"
       role="dialog"
       aria-label={label}
