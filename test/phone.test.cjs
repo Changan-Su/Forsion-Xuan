@@ -90,7 +90,7 @@ test('the drawer stays up for the engine popups that open inside it', () => {
 
 test('every tool stays reachable from the phone island', () => {
   const src = read('src/toolbarOrder.ts')
-  const all = [...src.slice(src.indexOf('export type ToolId')).split('\n\n')[0].matchAll(/'(\w+)'/g)].map(m => m[1])
+  const all = [...src.slice(src.indexOf('export type ToolId')).split(/\r?\n\r?\n/, 1)[0].matchAll(/'(\w+)'/g)].map(m => m[1])
   assert.ok(all.length >= 11, `found ${all.length} tool ids`)
   const phone = read('src/phone/PhoneToolbar.tsx')
   const list = name => [...phone.match(new RegExp(`${name}: readonly ToolId\\[\\] = \\[([^\\]]*)\\]`))[1].matchAll(/'(\w+)'/g)].map(m => m[1])
