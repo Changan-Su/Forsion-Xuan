@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- On phones, reopening a board restores the saved pen tool after the drawing scene loads. Selection controls stay visible above the drawer.
+- 在手机上重新打开白板时，画布加载后会恢复上次使用的画笔工具。选区的操作控件会保持在底部抽屉上方。
+
 ## 0.2.3
 
 - Choose colors and widths next to the drawing tools. Select the active pen again to change brushes, or the highlighter to change its tip. On phones the shortcuts sit above the bottom controls.
