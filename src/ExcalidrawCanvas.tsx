@@ -268,6 +268,7 @@ export default function ExcalidrawCanvas({
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
+  const [initializedApi, setInitializedApi] = useState<ExcalidrawImperativeAPI | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const gridRefs = useRef<(HTMLDivElement | null)[]>([])
   const matteRef = useRef<HTMLDivElement>(null)
@@ -456,20 +457,20 @@ export default function ExcalidrawCanvas({
   useEffect(() => {
     if (shellKind !== 'page') setCanvasSheet(false)
   }, [shellKind])
-  // 笔模式的设备偏好(phone/penMemory.ts):挂载时把记住的种回去(连 penDetected 一起,否则引擎碰到笔又替用户打开),之后跟着记
+  // Scene restoration can overwrite pen mode even after the imperative API is available.
   useEffect(() => {
-    if (!api || !phoneUi) return
+    if (!api || api !== initializedApi || !phoneUi) return
     const pen = penSeed(readPenPref())
     if (!pen) return
-    // 种了 penDetected,引擎第一次落笔时「笔触改成随压感(variable)」那一步就不走了:文件没存过笔触的,这里替它补上
-    const stored = (seed.data as ExcalidrawInitialDataState).appState?.currentItemStrokeVariability
+    // A seeded penDetected skips the engine's first-pen pressure default.
+    const stored = seed.data.appState?.currentItemStrokeVariability
     api.updateScene({ appState: { ...pen, ...(stored ? {} : { currentItemStrokeVariability: 'variable' }) } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
-  }, [api, phoneUi]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, initializedApi, phoneUi, seed.data])
   useEffect(() => {
-    if (!phoneUi) return
+    if (!api || api !== initializedApi || !phoneUi) return
     const p = penPrefOf({ penMode: ui.pen, penDetected: ui.penDetected })
     if (p) writePenPref(p)
-  }, [phoneUi, ui.pen, ui.penDetected])
+  }, [api, initializedApi, phoneUi, ui.pen, ui.penDetected])
   const penBox = phoneUi && ui.pen && !ui.view
 
   // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
@@ -945,6 +946,7 @@ export default function ExcalidrawCanvas({
         //    动作(Option+R / 右键菜单)predicate 要求 `typeof props.viewModeEnabled === 'undefined'`,整个失效。
         viewModeEnabled={viewMode || undefined}
         onInitialize={(a) => {
+          setInitializedApi(a)
           // Excalidraw intentionally falls back to selection for an imported eraser.
           if (!viewMode && seed.tool === 'eraser') a.setActiveTool({ type: 'eraser', locked: seed.locked })
           fitState.current = 'pending'
