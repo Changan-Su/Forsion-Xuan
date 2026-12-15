@@ -34,7 +34,7 @@ import PhoneDrawer from './phone/PhoneDrawer'
 import PenBox from './phone/PenBox'
 import Sheet from './phone/Sheet'
 import { phoneMenuItems, shellKindOf, type MenuId } from './phone/menu'
-import { penPrefOf, penSeed, readPenPref, writePenPref } from './phone/penMemory'
+import { penPrefOf, penSeed, readPenPref, writePenPref, type PenPref } from './phone/penMemory'
 import type { BoardMenuItem } from './canvasTypes'
 import './shell/shell.css'
 import './phone/phone.css'
@@ -457,10 +457,14 @@ export default function ExcalidrawCanvas({
   useEffect(() => {
     if (shellKind !== 'page') setCanvasSheet(false)
   }, [shellKind])
+  const restoringPenPref = useRef<PenPref>(null)
   // Scene restoration can overwrite pen mode even after the imperative API is available.
   useEffect(() => {
+    restoringPenPref.current = null
     if (!api || api !== initializedApi || !phoneUi) return
-    const pen = penSeed(readPenPref())
+    const preference = readPenPref()
+    const pen = penSeed(preference)
+    restoringPenPref.current = preference
     if (!pen) return
     // A seeded penDetected skips the engine's first-pen pressure default.
     const stored = seed.data.appState?.currentItemStrokeVariability
@@ -468,8 +472,11 @@ export default function ExcalidrawCanvas({
   }, [api, initializedApi, phoneUi, seed.data])
   useEffect(() => {
     if (!api || api !== initializedApi || !phoneUi) return
-    const p = penPrefOf({ penMode: ui.pen, penDetected: ui.penDetected })
-    if (p) writePenPref(p)
+    const preference = penPrefOf({ penMode: ui.pen, penDetected: ui.penDetected })
+    // The imported scene can report its old mode before the engine applies our update.
+    if (restoringPenPref.current !== null && restoringPenPref.current !== preference) return
+    restoringPenPref.current = null
+    if (preference) writePenPref(preference)
   }, [api, initializedApi, phoneUi, ui.pen, ui.penDetected])
   const penBox = phoneUi && ui.pen && !ui.view
 
