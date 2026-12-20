@@ -8,7 +8,7 @@ The npm package is `@forsion/xuan`. Both a drawing and a PDF annotation request 
 
 ## Development and release
 
-Use Node 22 or later and run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test`. The build pins the upstream fork, checks every engine patch, and generates the renderer and offline assets. The npm archive carries prebuilt assets. Keep the package and manifest versions in sync. Use `npm pack` to produce the tested release archive and `npm publish <archive> --access public` to publish it.
+Use Node 22 or later and run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test`. The build pins the upstream fork, checks every engine patch, and generates the renderer and offline assets. The npm archive carries prebuilt assets. Keep the package and manifest versions in sync. Run `npm pack` and then `npm run release:archive -- <archive>.tgz` to publish the tested archive and verify both registry downloads. Directory publishes run the mirror check automatically. If only verification fails, retry `npm run sync:mirror -- <version> <archive>`.
 
 After building, run `npm run smoke:phone-drawer` to check lower and upper selections and reopening the drawer in headless Chromium.
 
