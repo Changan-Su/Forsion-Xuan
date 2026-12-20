@@ -34,8 +34,11 @@
     "./surface": "./lib/surfaceTypes.d.ts"
   },
   "scripts": {
+    "release:archive": "node .release/publish-archive.mjs",
+    "postpublish": "node .release/sync-mirror.mjs",
+    "sync:mirror": "node .release/sync-mirror.mjs",
     "build": "node build/build.cjs",
-    "test": "node --test test/*.test.cjs",
+    "test": "node --test .release/sync-mirror.test.mjs && node --test test/*.test.cjs",
     "prepack": "npm run typecheck && npm run build && npm test",
     "typecheck": "tsc --noEmit",
     "smoke:agent": "node build/agent-smoke.cjs",
