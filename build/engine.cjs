@@ -22,7 +22,7 @@ const FONTS = path.join(pkgDir, 'dist', 'prod', 'fonts')
 /** 手写笔补丁的逻辑在 src/penInput.ts。
  *  钩子按 fork 0.18.122 的压缩原文匹配，每处必须恰好命中一次。升级 fork 时对照上游实现。
  *  修改后增加 PEN_PATCH，确保 postinstall 重建已有副本。 */
-const PEN_PATCH = 5
+const PEN_PATCH = 6
 const PEN_HOOK = 'globalThis.__forsionPenInput'
 const REMOVE_POINTER = 'let o=ve.pointers.size>=2;ve.pointers.delete(t.pointerId),o&&ve.pointers.size<2&&this.state.scrollConstraints&&this.viewport.releaseOverscroll()'
 const FREEDRAW_END = 'let u=He(o,this.state),m=a.points,w=u.x-a.x,b=u.y-a.y;w===m[0][0]&&b===m[0][1]&&(b+=1e-4,w+=1e-4);let D=a.simulatePressure?[]:[...a.pressures,o.pressure];this.scene.mutateElement(a,{points:[...m,k(w,b)],pressures:D})'
@@ -53,12 +53,12 @@ const PEN_PATCHES = [
   // 钩子 1:画布按下的最开头 —— 要赶在 maybeCleanupAfterMissingPointerUp 收掉正在画的那一笔之前。`ve` = 引擎的手势表
   [
     'M(this,"handleCanvasPointerDown",t=>{',
-    `M(this,"handleCanvasPointerDown",t=>{if(${PEN_HOOK}?.down(t,this.state,ve))return;`,
+    `M(this,"handleCanvasPointerDown",t=>{if(${PEN_HOOK}?.down(t,this.state,ve,this))return;`,
   ],
   // 钩子 2:按下后建拖动监听。`l` = pointerDownState,`t` = 这次按下的事件,`He` = viewportCoordsToSceneCoords
   [
     'let c=this.onPointerMoveFromPointerDownHandler(l),C=this.onPointerUpFromPointerDownHandler(l),',
-    `let[c,C]=(${PEN_HOOK}?.wrap??((a,b)=>[a,b]))(this.onPointerMoveFromPointerDownHandler(l),this.onPointerUpFromPointerDownHandler(l,t.pointerId),l,t,this.state,A=>He(A,this.state)),`,
+    `let[c,C]=(${PEN_HOOK}?.wrap??((a,b)=>[a,b]))(this.onPointerMoveFromPointerDownHandler(l),this.onPointerUpFromPointerDownHandler(l,t.pointerId),l,t,this.state,A=>He(A,this.state),this),`,
   ],
   // Reduce trailing at tight corners on new plain stylus strokes. Named brushes use
   // their own stroke options, saved strokes retain their original streamline.

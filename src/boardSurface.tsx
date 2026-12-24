@@ -12,6 +12,7 @@
  *    贴着两头用的调用方真出现了再把钳制挪到调用方的口径上。
  *  笔还是白板那七支(pens.ts),套笔用的是白板笔排的同一个函数。
  */
+import { cssZoomOf } from './cssZoom'
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { mountHostReact } from '@xuan/host'
@@ -92,7 +93,7 @@ export function mountPluginBoard(el: HTMLElement, initial: PluginBoardOptions): 
   // 上一次「已经知道」的元素版本:引擎装好初始内容、我们自己推进去的内容,都不该当成用户的改动回调出去。
   let seen = versionOf(initialElements)
   // 元素没在渲染(祖先 display:none)时 currentCSSZoom 恒为 1,所以露出来 / 改了界面缩放都要再读一遍(见 syncZoom)。
-  const readZoom = (): number => (el as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom || 1
+  const readZoom = (): number => cssZoomOf(el)
   let uiz = readZoom()
 
   /** sync:调用方在自己的事件里推的视口(跟着页面滚 / 缩放)—— 当场渲染完,和页面同一帧上屏。

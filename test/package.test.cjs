@@ -18,9 +18,16 @@ test('the npm entry activates one versioned core renderer', () => {
 
 test('the package contains the patched engine, styles and offline font files', () => {
   const engine = read('assets/excalidraw.js')
-  assert.ok(engine.includes('globalThis.__forsionPenPatch=5;'))
+  assert.ok(engine.includes('globalThis.__forsionPenPatch=6;'))
   assert.ok(engine.includes('globalThis.__forsionTextPatch=1;'))
   assert.ok(engine.includes('globalThis.__forsionShellPatch=4;'))
+  // the renderer warns on every open when it expects another patch number than the engine carries
+  const renderer = read('assets/renderer.js')
+  for (const name of ['Pen', 'Shell']) {
+    const carried = engine.match(new RegExp(`__forsion${name}Patch=(\\d+);`))[1]
+    assert.equal(renderer.match(new RegExp(`__forsion${name}Patch!==(\\d+)`))[1], carried, `${name} patch number`)
+  }
+  assert.ok(engine.includes('l,t,this.state,A=>He(A,this.state),this),'), 'both pen hooks pass the same app')
   assert.ok(read('assets/renderer.css').includes('.amx-'))
   assert.ok(read('assets/excalidraw.css').includes('.excalidraw'))
   assert.ok(fs.readdirSync(path.join(root, 'assets/fonts/Excalifont')).some(n => n.endsWith('.woff2')))

@@ -15,6 +15,10 @@
  *     新主指针清理上一支同类型的主指针，取消事件交给所属画布收尾。
  *     补收旧笔画保留已有采样，避免和新落点连起来。
  *
+ *  ⑤ 手指写字:① 同样适用,每个采样都收。笔画写开以后(见 WRITING_*)再落下的接触当手掌,不交给引擎;
+ *     还没写开就落下第二根手指 = 双指缩放,先前那根手指留下的点或短线从画板上拿掉。
+ *     手掌先放、手指后写分不出来,仍按双指处理。
+ *
  *  笔模式关掉时手指仍可画，②③ 不生效。
  */
 
@@ -27,6 +31,7 @@ type BoardState = {
   penMode: boolean
   penDetected: boolean
   activeTool: { type: string }
+  newElement?: { id: string; type: string } | null
   currentStrokeOptions?: { constantPressure?: boolean } | null
 }
 type Contact = Pick<PointerEvent, 'pointerType' | 'isPrimary'> & { editorId: string }
@@ -35,7 +40,7 @@ type Gesture = {
   forsionContacts?: Map<number, Contact>
 }
 /** 引擎的 pointerDownState(每次按下新建一份);我们把这一笔的采样缓冲挂在它上面 */
-type DownState = { fsSamples?: Sample[] }
+type DownState = { fsSamples?: Sample[]; fsTouch?: boolean }
 type Throttled = ((e: PointerEvent) => void) & { flush: () => void; cancel?: () => void }
 type Freedraw = {
   x: number
@@ -44,19 +49,63 @@ type Freedraw = {
   pressures: readonly number[]
   simulatePressure: boolean
 }
+type SceneItem = { id: string; version: number }
+/** 引擎的 App 实例里用到的三个成员 */
+type Engine = {
+  maybeCleanupAfterMissingPointerUp(e: unknown): void
+  updateScene(data: { elements: readonly SceneItem[]; captureUpdate: 'NEVER' }): void
+  scene: { getElementsIncludingDeleted(): readonly SceneItem[]; replaceAllElements(els: readonly SceneItem[]): void }
+}
 type ToScene = (e: { clientX: number; clientY: number }) => { x: number; y: number }
 
 /** 正在画的那支笔;按着的手指(都是全局唯一的 pointerId,多块白板共用没问题) */
 let penId: number | null = null
 const touchIds = new Set<number>()
+/** 正在写字的手指,按 pointerId 记:在哪块画板上、落点、时刻、离落点最远到过哪里(CSS px)、落下时宿主读过几次画面 */
+type Finger = { app?: Engine; x: number; y: number; t: number; reach: number; reads: number }
+const fingers = new Map<number, Finger>()
+
+/** 捏合的两根手指几乎同时落下,落下前也不会走远。走出这么远,或者走了一小段又过了这么久,就是在写字。 */
+const WRITING_REACH = 30
+const WRITING_MIN_REACH = 10
+const WRITING_MS = 200
+const isWriting = (f: Finger, now: number): boolean =>
+  f.reach >= WRITING_REACH || (f.reach >= WRITING_MIN_REACH && now - f.t >= WRITING_MS)
+
+let reads = 0
+/** 宿主读走了一份画面:正在画的那一笔从此可能已经在文件里、在别的设备上。 */
+export const sceneRead = (): void => { reads++ }
+
+/** 收掉还没写开的那一笔,再把它删掉。引擎自己只删不足 10 点的笔画;采样全收以后,手指停几十毫秒就过了 10 点。
+ *  宿主没读过它就直接拿走:画笔工具下每次双指缩放都走这里,留标记等于每缩放一次就写一次盘、文件多一个元素。
+ *  读过的要留删除标记,没有标记的话合并时会被加回来。标记要做成新对象交给 updateScene:NEVER 让它不进撤销历史,而引擎是拿它和画板上现有的那个比出改动的,就地改就比不出来了。 */
+function dropNascentStroke(app: Engine, id: string, e: unknown, seen: boolean): void {
+  app.maybeCleanupAfterMissingPointerUp(e)
+  const elements = app.scene.getElementsIncludingDeleted()
+  if (!elements.some((el) => el.id === id)) return
+  if (!seen) return app.scene.replaceAllElements(elements.filter((el) => el.id !== id))
+  const mark = { isDeleted: true, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() }
+  app.updateScene({
+    elements: elements.map((el) => (el.id === id ? { ...el, ...mark, version: el.version + 1 } : el)),
+    captureUpdate: 'NEVER',
+  })
+}
 
 /** 笔模式下才拦手指。penDetected 为假 = 第一次见到笔,引擎这一下就会自己打开笔模式。 */
 const penRules = (st: BoardState): boolean => st.penMode || !st.penDetected
 
 /** 钩子 1:handleCanvasPointerDown 开头。返回 true = 这次按下不交给引擎。 */
-export function down(e: Ptr, st: BoardState, gesture: Gesture): boolean {
+export function down(e: Ptr & { timeStamp: number; isPrimary?: boolean; nativeEvent?: unknown }, st: BoardState, gesture: Gesture, app?: Engine): boolean {
   if (e.pointerType === 'touch') {
     if (penId !== null && st.penMode) return true // ②
+    // 主触点 = 屏幕上没有别的手指:原来那根早就抬起了,只是抬起事件没到。引擎会补收它的笔画。
+    if (e.isPrimary) fingers.clear()
+    // ⑤ 只看写在这块画板上的手指
+    const writer = [...fingers].find(([id, f]) => id !== e.pointerId && f.app === app)?.[1]
+    if (writer && st.newElement?.type === 'freedraw') {
+      if (isWriting(writer, e.timeStamp)) return true
+      if (app) dropNascentStroke(app, st.newElement.id, e.nativeEvent, reads !== writer.reads)
+    }
     touchIds.add(e.pointerId)
     return false
   }
@@ -69,24 +118,32 @@ export function down(e: Ptr, st: BoardState, gesture: Gesture): boolean {
   return false
 }
 
-/** 钩子 2:按下后建拖动监听的地方。笔按下时换成「只认这支笔 + 攒采样」的版本。 */
+/** 钩子 2:按下后建拖动监听的地方。笔按下、手指用自由画笔按下时,换成「只认这个指针 + 攒采样」的版本。 */
 export function wrap<U extends (e: PointerEvent) => void>(
   move: Throttled,
   up: U,
   ds: DownState,
-  e: Ptr,
+  e: Ptr & { clientX: number; clientY: number; timeStamp: number },
   st: BoardState,
   toScene: ToScene,
+  app?: Engine,
 ): [Throttled, U] {
-  if (e.pointerType !== 'pen') return [move, up]
-  const pid = (penId = e.pointerId)
-  const strict = penRules(st)
-  const buf: Sample[] | undefined = st.activeTool.type === 'freedraw' ? [] : undefined
+  const drawing = st.activeTool.type === 'freedraw'
+  const touch = e.pointerType === 'touch'
+  if (e.pointerType !== 'pen' && !(touch && drawing)) return [move, up]
+  const pid = e.pointerId
+  const writer: Finger | null = touch ? { app, x: e.clientX, y: e.clientY, t: e.timeStamp, reach: 0, reads } : null
+  if (writer) fingers.set(pid, writer)
+  else penId = pid
+  const strict = touch || penRules(st)
+  const buf: Sample[] | undefined = drawing ? [] : undefined
   ds.fsSamples = buf
-  let lastPen: PointerEvent | null = null
+  ds.fsTouch = touch
+  let lastOwn: PointerEvent | null = null
   const m = ((ev: PointerEvent) => {
     if (ev.pointerId === pid) {
-      lastPen = ev
+      lastOwn = ev
+      if (writer) writer.reach = Math.max(writer.reach, Math.hypot(ev.clientX - writer.x, ev.clientY - writer.y))
       if (buf) {
         const all = ev.getCoalescedEvents?.()
         // 进缓冲时就换算:同一帧里视口要是动了(滚轮平移),攒到下一帧再算会把前面的点算偏
@@ -98,13 +155,15 @@ export function wrap<U extends (e: PointerEvent) => void>(
   m.flush = () => move.flush()
   m.cancel = () => move.cancel?.()
   // 只拦别的指针**真的抬起**。上一笔的抬起丢了时,引擎在下一次按下补收笔(missingPointerEventCleanup),
-  // 传的是新按下的事件或 null —— 必须放行,否则旧笔画的监听永远摘不掉;终点换成这支笔最后一个采样,
+  // 传的是新按下的事件或 null —— 必须放行,否则旧笔画的监听永远摘不掉;终点换成这个指针最后一个采样,
   // 别让笔画一条直线连到新按下的地方。
   const u = ((ev?: PointerEvent | null) => {
     const other = !!ev && ev.pointerId !== undefined && ev.pointerId !== pid
     if (other && strict && ev?.type === 'pointerup') return
     if (penId === pid) penId = null
-    up(((other && lastPen) || ev) as PointerEvent)
+    if (writer) fingers.delete(pid)
+    // 引擎收笔时会把传进去的那个指针从手势表里删掉:手指要留着,它正要和新落下的那根一起缩放。
+    up(((other && !touch && lastOwn) || ev) as PointerEvent)
   }) as U
   return [m, u]
 }
@@ -121,7 +180,8 @@ export function freedraw(
   const constant = !!st.currentStrokeOptions?.constantPressure
   // A real pen may start at 0.5, the value also sent by pressureless devices.
   // Keep the speed fallback until this stroke supplies a hardware pressure reading.
-  const promote = el.simulatePressure && samples.some(s => s.pressure > 0 && s.pressure !== 0.5)
+  // A finger has none: its stroke stays the way the engine started it.
+  const promote = !ds.fsTouch && el.simulatePressure && samples.some(s => s.pressure > 0 && s.pressure !== 0.5)
   const simulatePressure = el.simulatePressure && !promote
   const points = [...el.points]
   const pressures = promote ? Array<number>(points.length).fill(0.5) : [...el.pressures]
@@ -210,6 +270,7 @@ function finishStroke(el: Freedraw, e: PointerEvent, pointerId: number, toScene?
 const release = (e: PointerEvent): void => {
   touchIds.delete(e.pointerId)
   if (e.pointerId === penId) penId = null
+  fingers.delete(e.pointerId)
 }
 
 export function installPenInput(): void {

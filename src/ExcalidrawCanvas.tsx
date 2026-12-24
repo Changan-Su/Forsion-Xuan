@@ -63,6 +63,9 @@ import {
 import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
 import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
+import { createSceneEmitter, elementsSignature } from './sceneEmit'
+import { sceneRead } from './penInput'
+import { cssZoomOf } from './cssZoom'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -290,6 +293,8 @@ export default function ExcalidrawCanvas({
   const penState = useRef(newPenState(seed.pen, seed.parkedPen))
   const groupState = useRef(seed.group)
   const previousTools = useRef<Record<string, unknown> | null>(null)
+  const [sceneEmitter] = useState(() => createSceneEmitter())
+  useEffect(() => () => sceneEmitter.dispose(), [sceneEmitter])
   const toolRefs: ToolRefs = useMemo(() => ({ pen: penState, group: groupState }), [])
   const embed = chrome === 'embed'
   // 嵌入外壳「⋯」展开与否。放画布这里而不是工具岛里:工具岛 portal 进引擎 DOM,引擎重挂时会卸载重建(理由同上)
@@ -838,7 +843,7 @@ export default function ExcalidrawCanvas({
   const syncZoom = useCallback((): void => {
     const el = hostRef.current
     if (!el) return
-    const z = (el.parentElement as (HTMLElement & { currentCSSZoom?: number }) | null)?.currentCSSZoom ?? 1
+    const z = cssZoomOf(el.parentElement)
     const next = Math.abs(z - 1) > 1e-6 ? String(1 / z) : ''
     if (el.style.zoom !== next) el.style.zoom = next
     setHostZoom((cur) => (cur === next ? cur : next))
@@ -936,6 +941,7 @@ export default function ExcalidrawCanvas({
       data-shell={shellKind ?? undefined}
       data-ink={showInk && ui.tool === 'freedraw' || undefined}
       data-phone={phoneUi || undefined}
+      data-draws={!viewMode && !['selection', 'lasso', 'hand'].includes(ui.tool) || undefined}
       data-penbox={penBox || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
@@ -1014,8 +1020,12 @@ export default function ExcalidrawCanvas({
               if (Object.keys(tools).length) onSettings({ tools })
             }
             previousTools.current = nextTools
-            const penDown = appState.newElement?.type === 'freedraw' && appState.lastPointerDownWith === 'pen'
-            onSceneChange(() => serializeAsJSON(elements, appState, files, 'local'), penDown)
+            const inProgress = appState.cursorButton === 'down' || appState.newElement?.type === 'freedraw'
+            // Apart from the elements the file keeps some canvas settings and the images. No gesture changes those, and the
+            // lift compares them.
+            const rest = inProgress ? '' : serializeAsJSON([], appState, {}, 'local') + Object.values(files).map(f => `${f.id}:${f.version ?? 0}`).join()
+            sceneEmitter.change(elementsSignature(elements) + rest, inProgress,
+              busy => onSceneChange(() => { sceneRead(); return serializeAsJSON(elements, appState, files, 'local') }, busy))
           }
         }}
       >
