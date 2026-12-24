@@ -64,7 +64,7 @@ import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
 import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
-import { sceneRead } from './penInput'
+import { forwardTouch, sceneRead } from './penInput'
 import { cssZoomOf } from './cssZoom'
 
 registerMessages({
@@ -1168,7 +1168,8 @@ export default function ExcalidrawCanvas({
       {layerHost &&
         createPortal(
           <>
-            <div className="amx-matte" ref={matteRef} onWheel={forwardWheel} />
+            <div className="amx-matte" ref={matteRef} onWheel={forwardWheel}
+              onPointerDown={(e) => forwardTouch(e.nativeEvent, interactiveCanvas(e.currentTarget))} />
             {/* 一页一层。⚠️ 绝不能拿个带 z-index 的容器把它们包起来 —— mix-blend-mode 会被隔离。 */}
             {pages.map((idx, i) => (
               <div
@@ -1208,10 +1209,12 @@ export default function ExcalidrawCanvas({
   )
 }
 
-/** 遮罩要吃掉指针事件才能「越界不可画」,但滚轮缩放不该跟着死 —— 原样转投给交互画布。
- *  ponytail: 只转滚轮。在遮罩上起手的中键/空格平移仍会被吞,而遮罩被视口钳制成薄薄一圈,不值当再接。 */
+const interactiveCanvas = (el: Element): Element | null | undefined => el.closest('.excalidraw')?.querySelector('canvas.excalidraw__canvas.interactive')
+
+/** 遮罩要吃掉指针事件才能「越界不可画」,但滚轮和手指的移动、缩放不该跟着死 —— 转投给交互画布(手指见 penInput 的 forwardTouch)。
+ *  ponytail: 在遮罩上起手的中键/空格平移仍会被吞。 */
 function forwardWheel(e: React.WheelEvent<HTMLDivElement>): void {
-  const canvas = e.currentTarget.closest('.excalidraw')?.querySelector('canvas.excalidraw__canvas.interactive')
+  const canvas = interactiveCanvas(e.currentTarget)
   if (!canvas) return
   e.preventDefault()
   canvas.dispatchEvent(

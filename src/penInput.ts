@@ -19,6 +19,13 @@
  *     还没写开就落下第二根手指 = 双指缩放,先前那根手指留下的点或短线从画板上拿掉。
  *     手掌先放、手指后写分不出来,仍按双指处理。
  *
+ *  ⑥ 双指移动 / 缩放(moveTouch + pinchView,所有工具、笔模式开关都走这里)。引擎原来的写法有三处不对:笔模式配画笔时
+ *     缩放倍数写死成 1;一帧里两根手指各报一次移动,只有后一次生效,画布会往后报的那根手指滑;抬起一根以后
+ *     剩下的那根拖不动画布。这里按两指中点和间距算视口,中点下的内容一直留在中点下。
+ *     手指全部抬起时引擎不知道按压已经结束(cursorButton 停在 down),宿主的纸张钳制就一直等着:在 removePointer 里补。
+ *
+ *  ⑦ 纸张模式的页边和页缝盖着一层遮罩,笔和鼠标在那里不能起笔。手指要能从那里移动、缩放画布,由遮罩转投过来(forwardTouch)。
+ *
  *  笔模式关掉时手指仍可画，②③ 不生效。
  */
 
@@ -29,15 +36,23 @@ type Ptr = { pointerId: number; pointerType: string }
 type Sample = { x: number; y: number; pressure: number }
 type BoardState = {
   penMode: boolean
+  viewModeEnabled?: boolean
   penDetected: boolean
   activeTool: { type: string }
   newElement?: { id: string; type: string } | null
   currentStrokeOptions?: { constantPressure?: boolean } | null
 }
 type Contact = Pick<PointerEvent, 'pointerType' | 'isPrimary'> & { editorId: string }
+type Point = { x: number; y: number }
+type View = { scrollX: number; scrollY: number; zoom: number }
+type ViewState = Omit<View, 'zoom'> & { zoom: { value: number }; offsetLeft: number; offsetTop: number }
+/** 从第二根手指动起来到手指全部抬起。`drawn`:画面上现在对应的手指位置;`state` / `view`:上一帧是照着哪份 appState
+ *  算的、算出了什么(还是同一份 = 上一帧的结果没提交,要接着它算) */
+type Pinch = { board: string; ids: string; startSpan: number; zooming: boolean; drawn: Point & { d: number }; state?: ViewState; view?: View }
 type Gesture = {
-  pointers: Map<number, unknown>
+  pointers: Map<number, Point>
   forsionContacts?: Map<number, Contact>
+  forsionPinch?: Pinch
 }
 /** 引擎的 pointerDownState(每次按下新建一份);我们把这一笔的采样缓冲挂在它上面 */
 type DownState = { fsSamples?: Sample[]; fsTouch?: boolean }
@@ -50,8 +65,10 @@ type Freedraw = {
   simulatePressure: boolean
 }
 type SceneItem = { id: string; version: number }
-/** 引擎的 App 实例里用到的三个成员 */
+/** 引擎的 App 实例里用到的成员 */
 type Engine = {
+  id: string
+  removeGesturePointer(id: number): void
   maybeCleanupAfterMissingPointerUp(e: unknown): void
   updateScene(data: { elements: readonly SceneItem[]; captureUpdate: 'NEVER' }): void
   scene: { getElementsIncludingDeleted(): readonly SceneItem[]; replaceAllElements(els: readonly SceneItem[]): void }
@@ -91,13 +108,38 @@ function dropNascentStroke(app: Engine, id: string, e: unknown, seen: boolean): 
   })
 }
 
+/** 正在转投的那一次按下 */
+let offPaper: number | null = null
+/** 遮罩上的手指转投给画布。笔和鼠标不转:纸外不能画。 */
+export function forwardTouch(e: PointerEvent, canvas: Element | null | undefined): void {
+  // 引擎副本没打补丁时没有 down 里那道拦截,转过去就画到纸外了
+  if (e.pointerType !== 'touch' || !canvas || !((globalThis as { __forsionPenPatch?: number }).__forsionPenPatch! >= 7)) return
+  const { pointerId, pointerType, isPrimary, clientX, clientY, screenX, screenY, width, height, pressure, button, buttons } = e
+  offPaper = pointerId
+  canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary, clientX, clientY, screenX, screenY, width, height, pressure, button, buttons }))
+  offPaper = null
+}
+/** 引擎拿这根手指只会平移画布 */
+const fingerPans = (st: BoardState): boolean =>
+  !!st.viewModeEnabled || st.activeTool.type === 'hand' || (st.penMode && st.activeTool.type !== 'text')
+
 /** 笔模式下才拦手指。penDetected 为假 = 第一次见到笔,引擎这一下就会自己打开笔模式。 */
 const penRules = (st: BoardState): boolean => st.penMode || !st.penDetected
 
 /** 钩子 1:handleCanvasPointerDown 开头。返回 true = 这次按下不交给引擎。 */
-export function down(e: Ptr & { timeStamp: number; isPrimary?: boolean; nativeEvent?: unknown }, st: BoardState, gesture: Gesture, app?: Engine): boolean {
+export function down(e: Ptr & { timeStamp: number; isPrimary?: boolean; nativeEvent?: unknown; target?: unknown; clientX?: number; clientY?: number }, st: BoardState, gesture: Gesture, app?: Engine): boolean {
   if (e.pointerType === 'touch') {
     if (penId !== null && st.penMode) return true // ②
+    if (offPaper === e.pointerId && app && !fingerPans(st)) {
+      // ⑦ 纸外的第一根手指不能动工具,只记下来等第二根;记着时才有双指手势
+      const others = [...gesture.pointers.keys()].some((id) => id !== e.pointerId)
+      if (!others || e.isPrimary) {
+        trackContact(gesture, { pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: !!e.isPrimary }, app.id, app.removeGesturePointer)
+        gesture.pointers.set(e.pointerId, { x: e.clientX ?? 0, y: e.clientY ?? 0 })
+        ;(e.target as Element | undefined)?.setPointerCapture?.(e.pointerId)
+        return true
+      }
+    }
     // 主触点 = 屏幕上没有别的手指:原来那根早就抬起了,只是抬起事件没到。引擎会补收它的笔画。
     if (e.isPrimary) fingers.clear()
     // ⑤ 只看写在这块画板上的手指
@@ -224,6 +266,61 @@ function trackContact(
     }
   }
   contacts.set(e.pointerId, { pointerType: e.pointerType, isPrimary: e.isPrimary, editorId })
+  if (![...gesture.pointers.keys()].some((id) => id !== e.pointerId)) gesture.forsionPinch = undefined
+}
+
+/** 两指间距变化超过这么多(CSS px)才开始缩放,和安卓 ScaleGestureDetector 的 16dp 一致:
+ *  双指平移时间距总有小变化,按着的手掌也会;没有这一段,画布会跟着一胀一缩。 */
+const ZOOM_SLOP = 16
+
+type Span = Point & { d: number }
+const spanOf = (pointers: Map<number, Point>): Span => {
+  const [a, b = a] = [...pointers.values()]
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }
+}
+const idsOf = (gesture: Gesture): string => [...gesture.pointers.keys()].join()
+
+/** 钩子:手指在画布上移动。只记位置,视口由引擎每帧调一次 pinchView 来算:两根手指是一根一根报上来的,
+ *  逐个算会把「一根已经动了、另一根还没动」的那一刻当成间距变了。返回 false = 不归这里管,走引擎原逻辑。 */
+export function moveTouch(gesture: Gesture, e: { pointerId: number; clientX: number; clientY: number }, board: string): boolean {
+  const { pointers } = gesture
+  if (!pointers.has(e.pointerId) || pointers.size > 2 || (pointers.size === 1 && !gesture.forsionPinch)) return false
+  for (const id of pointers.keys()) {
+    const c = gesture.forsionContacts?.get(id)
+    if (c?.pointerType !== 'touch' || c.editorId !== board) return false
+  }
+  const ids = idsOf(gesture)
+  if (gesture.forsionPinch?.ids !== ids) {
+    const drawn = spanOf(pointers)
+    // 上一次算出的视口可能还没提交,接着它算
+    gesture.forsionPinch = { ...gesture.forsionPinch, board, ids, startSpan: drawn.d, zooming: false, drawn }
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  return true
+}
+
+/** 钩子:这一帧的视口。中点下的内容留在中点下;抬起一根以后,剩下那根接着平移。 */
+export function pinchView(gesture: Gesture, st: ViewState, clampZoom: (z: number) => number): View | undefined {
+  const pinch = gesture.forsionPinch
+  if (!pinch || pinch.ids !== idsOf(gesture)) return undefined
+  const before = pinch.drawn
+  const now = spanOf(gesture.pointers)
+  const from = pinch.state === st && pinch.view ? pinch.view : { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
+  let zoom = from.zoom
+  const grown = now.d - pinch.startSpan
+  // 刚越过起步距离的那一帧只扣掉这段距离:捏得快时一帧就张开几十像素,整帧不算会少缩放一截
+  const base = pinch.zooming ? before.d : pinch.startSpan + Math.sign(grown) * ZOOM_SLOP
+  pinch.zooming ||= Math.abs(grown) >= ZOOM_SLOP
+  if (pinch.zooming && base > 0) zoom = clampZoom(from.zoom * (now.d / base))
+  const view = {
+    zoom,
+    scrollX: from.scrollX + (now.x - st.offsetLeft) / zoom - (before.x - st.offsetLeft) / from.zoom,
+    scrollY: from.scrollY + (now.y - st.offsetTop) / zoom - (before.y - st.offsetTop) / from.zoom,
+  }
+  pinch.drawn = now
+  pinch.state = st
+  pinch.view = view
+  return view
 }
 
 function ownsContact(gesture: Gesture, id: number, editorId: string): boolean {
@@ -274,7 +371,7 @@ const release = (e: PointerEvent): void => {
 }
 
 export function installPenInput(): void {
-  ;(globalThis as Record<string, unknown>).__forsionPenInput = { down, wrap, freedraw, trackContact, ownsContact, endTouches, finishStroke, finishOutline, liveSvgPath }
+  ;(globalThis as Record<string, unknown>).__forsionPenInput = { down, wrap, freedraw, trackContact, moveTouch, pinchView, ownsContact, endTouches, finishStroke, finishOutline, liveSvgPath }
   window.addEventListener('pointerup', release, true)
   window.addEventListener('pointercancel', release, true)
 }

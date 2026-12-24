@@ -22,7 +22,7 @@ const FONTS = path.join(pkgDir, 'dist', 'prod', 'fonts')
 /** 手写笔补丁的逻辑在 src/penInput.ts。
  *  钩子按 fork 0.18.122 的压缩原文匹配，每处必须恰好命中一次。升级 fork 时对照上游实现。
  *  修改后增加 PEN_PATCH，确保 postinstall 重建已有副本。 */
-const PEN_PATCH = 6
+const PEN_PATCH = 7
 const PEN_HOOK = 'globalThis.__forsionPenInput'
 const REMOVE_POINTER = 'let o=ve.pointers.size>=2;ve.pointers.delete(t.pointerId),o&&ve.pointers.size<2&&this.state.scrollConstraints&&this.viewport.releaseOverscroll()'
 const FREEDRAW_END = 'let u=He(o,this.state),m=a.points,w=u.x-a.x,b=u.y-a.y;w===m[0][0]&&b===m[0][1]&&(b+=1e-4,w+=1e-4);let D=a.simulatePressure?[]:[...a.pressures,o.pressure];this.scene.mutateElement(a,{points:[...m,k(w,b)],pressures:D})'
@@ -74,12 +74,19 @@ const PEN_PATCHES = [
   // #12704：记录引擎实际接收的接触点，范围包括笔侧键启动的平移。
   [
     'updateGestureOnPointerDown(t){ve.pointers.set(',
-    `updateGestureOnPointerDown(t){${PEN_HOOK}?.trackContact?.(ve,t,this.id,this.removeGesturePointer),ve.pointers.set(`,
+    `updateGestureOnPointerDown(t){this.forsionPinchFrame.flush();${PEN_HOOK}?.trackContact?.(ve,t,this.id,this.removeGesturePointer),ve.pointers.set(`,
+  ],
+  // 双指移动 / 缩放:moveTouch 记位置,每帧用 pinchView 算一次视口(Ib = 引擎自己的逐帧节流,画之前就提交)。
+  // `QN` = 正在操作嵌入的 PDF(引擎此时不响应双指),`Zr` = 缩放上下限
+  [
+    'M(this,"updateMultiTouchGesture",t=>{',
+    `M(this,"forsionPinchFrame",Ib(()=>{let view=${PEN_HOOK}?.pinchView?.(ve,this.state,Zr);view&&(this.viewport.translate({zoom:{value:view.zoom},scrollX:view.scrollX,scrollY:view.scrollY,shouldCacheIgnoreZoom:!0},{zoomPreConstrained:!0}),this.viewport.isLockedTransitionPending||this.resetShouldCacheIgnoreZoomDebounced())}));
+     M(this,"updateMultiTouchGesture",t=>{if(!QN(this.state)&&${PEN_HOOK}?.moveTouch?.(ve,t,this.id)){this.forsionPinchFrame();return}`,
   ],
   [
     `M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel();${REMOVE_POINTER}});`,
     `M(this,"removeGesturePointer",t=>{let o=ve.pointers.size>=2;ve.pointers.delete(t),ve.forsionContacts?.delete(t),o&&ve.pointers.size<2&&this.state.scrollConstraints&&this.viewport.releaseOverscroll()});
-     M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel(),this.removeGesturePointer(t.pointerId)});
+     M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel(),this.forsionPinchFrame.flush(),this.removeGesturePointer(t.pointerId),ve.forsionPinch?.board===this.id&&!ve.pointers.size&&this.state.cursorButton==="down"&&this.setState({cursorButton:"up"})});
      M(this,"handlePointerCancel",t=>{if(${PEN_HOOK}?.ownsContact?.(ve,t.pointerId,this.id)){this.removePointer(t);if(this.lastPointerDownEvent?.pointerId===t.pointerId)this.missingPointerEventCleanupEmitter.trigger(t).clear()}});`,
   ],
   [
@@ -98,12 +105,12 @@ const PEN_PATCHES = [
     'this.state.previousSelectedElementIds,this.state)}):ve.pointers.clear())',
     `this.state.previousSelectedElementIds,this.state)}):(${PEN_HOOK}?.endTouches?${PEN_HOOK}.endTouches(ve,this.removeGesturePointer):ve.pointers.clear()))`,
   ],
-  // 旧 fork 的 Up 是模块变量。平移只结束自己的按压，画板的普通取消监听不碰 Up。
+  // 旧 fork 的 Up 是模块变量。平移只跟着、也只结束自己的按压：别的手指在画布外移动时，引擎原样会把它当成同一根，画布猛跳一下。
   [
-    'window.removeEventListener("blur",g),n.flush()});return window.addEventListener("blur",g),window.addEventListener("pointermove",n,{passive:!0}),window.addEventListener("pointerup",g),!0',
-    `window.removeEventListener("blur",g),window.removeEventListener("pointercancel",cancelPan,true),n.flush()});
-     const cancelPan=e=>{if(e.pointerId===t.pointerId)g()};
-     return window.addEventListener("blur",g),window.addEventListener("pointermove",n,{passive:!0}),window.addEventListener("pointerup",g),window.addEventListener("pointercancel",cancelPan,true),!0`,
+    'window.removeEventListener("pointermove",n),window.removeEventListener("pointerup",g),window.removeEventListener("blur",g),n.flush()});return window.addEventListener("blur",g),window.addEventListener("pointermove",n,{passive:!0}),window.addEventListener("pointerup",g),!0',
+    `window.removeEventListener("pointermove",own),window.removeEventListener("pointerup",cancelPan),window.removeEventListener("blur",g),window.removeEventListener("pointercancel",cancelPan,true),n.flush()});
+     const own=e=>{if(e.pointerId===t.pointerId)n(e)},cancelPan=e=>{if(e.pointerId===t.pointerId)g()};
+     return window.addEventListener("blur",g),window.addEventListener("pointermove",own,{passive:!0}),window.addEventListener("pointerup",cancelPan),window.addEventListener("pointercancel",cancelPan,true),!0`,
   ],
   // 取消橡皮擦时收掉轨迹和待删除预览，正常松手仍会提交。
   [
