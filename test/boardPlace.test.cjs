@@ -24,8 +24,8 @@ function board() {
     getAppState: () => b.state,
     refresh: () => { b.reads++; if (now) b.state = { offsetLeft: box.left, offsetTop: box.top } },
   })
-  host.addEventListener('pointerdown', () => b.seen.push(b.state.offsetLeft)) // the engine, hearing the same event
-  b.press = () => { host.dispatchEvent(new Event('pointerdown')); return b.seen.at(-1) }
+  for (const type of ['pointerdown', 'pointermove']) host.addEventListener(type, () => b.seen.push(b.state.offsetLeft)) // the engine, hearing the same event
+  b.press = (type = 'pointerdown') => { host.dispatchEvent(new Event(type)); return b.seen.at(-1) }
   return b
 }
 
@@ -35,6 +35,13 @@ test('the engine has the new place by the time it hears the touch', () => {
   assert.equal(b.press(), 362.8)
   b.box.left = 0
   assert.equal(b.press(), 0)
+})
+
+test('a board that moves during a stroke is followed', () => {
+  const b = board()
+  b.press()
+  b.box.left = -40
+  assert.equal(b.press('pointermove'), -40)
 })
 
 test('a board that stayed put, or is hidden, is left alone', () => {
