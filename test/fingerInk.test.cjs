@@ -229,7 +229,7 @@ test('two fingers sweeping together never zoom, though they are reported one aft
   }
 })
 
-test('the finger that stays pans on; a single finger, a pen, a third finger and another board are left to the engine', () => {
+test('the finger that stays pans on; a single finger, a pen and a third finger are left to the engine', () => {
   const p = pinch()
   p.move(2, 400)
   const view = p.frame(p.state())
@@ -241,13 +241,25 @@ test('the finger that stays pans on; a single finger, a pen, a third finger and 
   for (const other of [
     { fingers: [[100, 100]] },
     { types: ['touch', 'pen'] },
-    { boards: ['a', 'b'] },
     { fingers: [[100, 100], [300, 100], [500, 100]], types: ['touch', 'touch', 'touch'], boards: ['a', 'a', 'a'] },
   ]) {
     const q = pinch(other)
     assert.equal(q.move(1, 130), false)
     assert.deepEqual([q.gesture.pointers.get(1).x, q.gesture.forsionPinch], [100, undefined])
   }
+})
+
+test('a finger on each of two boards moves neither, and a new first finger clears the ones whose lift was lost', () => {
+  const p = pinch({ boards: ['a', 'b'] })
+  assert.equal(p.move(1, 130), true)
+  assert.equal(p.frame(p.state()), undefined)
+  const host = {}
+  const pen = load('src/penInput.ts', { window: { addEventListener() {} }, globalThis: host })
+  pen.installPenInput()
+  const hook = host.__forsionPenInput ?? {}
+  const gesture = { pointers: new Map([[1, {}], [2, {}], [9, {}]]), forsionContacts: new Map([[1, { pointerType: 'touch', isPrimary: true }], [2, { pointerType: 'touch', isPrimary: false }], [9, { pointerType: 'pen', isPrimary: true }]]) }
+  hook.trackContact(gesture, { pointerId: 3, pointerType: 'touch', isPrimary: true }, 'a', id => { gesture.pointers.delete(id); gesture.forsionContacts.delete(id) })
+  assert.deepEqual([...gesture.forsionContacts.keys()], [9, 3])
 })
 
 test('off the page, a finger that would draw only waits for a second one; one that pans goes through, and a pen is never forwarded', () => {

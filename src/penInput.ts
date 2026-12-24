@@ -252,7 +252,8 @@ export function freedraw(
   return next
 }
 
-/** 主指针在同一输入类型中唯一。ID 换了就可以清掉旧主指针，同时保留真正的双指接触。 */
+/** 主指针在同一输入类型中唯一。ID 换了就可以清掉旧主指针，同时保留真正的双指接触。
+ *  触摸的主指针还说明屏幕上没有别的手指:表里剩下的都是抬起事件丢了的,一并清掉。 */
 function trackContact(
   gesture: Gesture,
   e: Ptr & Pick<PointerEvent, 'isPrimary'>,
@@ -262,7 +263,7 @@ function trackContact(
   const contacts = (gesture.forsionContacts ??= new Map())
   if (e.isPrimary && e.pointerType) {
     for (const [id, contact] of contacts) {
-      if (id !== e.pointerId && contact.isPrimary && contact.pointerType === e.pointerType) remove(id)
+      if (id !== e.pointerId && (contact.isPrimary || e.pointerType === 'touch') && contact.pointerType === e.pointerType) remove(id)
     }
   }
   contacts.set(e.pointerId, { pointerType: e.pointerType, isPrimary: e.isPrimary, editorId })
@@ -285,9 +286,12 @@ const idsOf = (gesture: Gesture): string => [...gesture.pointers.keys()].join()
 export function moveTouch(gesture: Gesture, e: { pointerId: number; clientX: number; clientY: number }, board: string): boolean {
   const { pointers } = gesture
   if (!pointers.has(e.pointerId) || pointers.size > 2 || (pointers.size === 1 && !gesture.forsionPinch)) return false
-  for (const id of pointers.keys()) {
-    const c = gesture.forsionContacts?.get(id)
-    if (c?.pointerType !== 'touch' || c.editorId !== board) return false
+  const contacts = [...pointers.keys()].map((id) => gesture.forsionContacts?.get(id))
+  if (contacts.some((c) => c?.pointerType !== 'touch')) return false
+  if (contacts.some((c) => c?.editorId !== board)) {
+    // 两根手指各按着一块白板,不是一次双指手势:手势表是各块白板共用的,交给引擎的话两块都会缩放
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    return true
   }
   const ids = idsOf(gesture)
   if (gesture.forsionPinch?.ids !== ids) {

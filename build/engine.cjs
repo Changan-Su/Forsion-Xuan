@@ -86,7 +86,8 @@ const PEN_PATCHES = [
   [
     `M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel();${REMOVE_POINTER}});`,
     `M(this,"removeGesturePointer",t=>{let o=ve.pointers.size>=2;ve.pointers.delete(t),ve.forsionContacts?.delete(t),o&&ve.pointers.size<2&&this.state.scrollConstraints&&this.viewport.releaseOverscroll()});
-     M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel(),this.forsionPinchFrame.flush(),this.removeGesturePointer(t.pointerId),ve.forsionPinch?.board===this.id&&!ve.pointers.size&&this.state.cursorButton==="down"&&this.setState({cursorButton:"up"})});
+     M(this,"removePointer",t=>{fB&&this.resetContextMenuTimer(),t.type==="pointercancel"&&this.bucketFill.cancel(),this.forsionPinchFrame.flush(),this.removeGesturePointer(t.pointerId),this.forsionPinchEnd()});
+     M(this,"forsionPinchEnd",()=>{ve.forsionPinch?.board===this.id&&!ve.pointers.size&&this.state.cursorButton==="down"&&this.setState({cursorButton:"up"})});
      M(this,"handlePointerCancel",t=>{if(${PEN_HOOK}?.ownsContact?.(ve,t.pointerId,this.id)){this.removePointer(t);if(this.lastPointerDownEvent?.pointerId===t.pointerId)this.missingPointerEventCleanupEmitter.trigger(t).clear()}});`,
   ],
   [
@@ -103,7 +104,7 @@ const PEN_PATCHES = [
   ],
   [
     'this.state.previousSelectedElementIds,this.state)}):ve.pointers.clear())',
-    `this.state.previousSelectedElementIds,this.state)}):(${PEN_HOOK}?.endTouches?${PEN_HOOK}.endTouches(ve,this.removeGesturePointer):ve.pointers.clear()))`,
+    `this.state.previousSelectedElementIds,this.state)}):(${PEN_HOOK}?.endTouches?${PEN_HOOK}.endTouches(ve,this.removeGesturePointer):ve.pointers.clear(),this.forsionPinchEnd()))`,
   ],
   // 旧 fork 的 Up 是模块变量。平移只跟着、也只结束自己的按压：别的手指在画布外移动时，引擎原样会把它当成同一根，画布猛跳一下。
   [
