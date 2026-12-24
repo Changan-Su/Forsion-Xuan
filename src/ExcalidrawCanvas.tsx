@@ -65,6 +65,7 @@ import { agentContextMenu } from './agentMenu'
 import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
 import { forwardTouch, sceneRead } from './penInput'
+import { keepBoardPlace } from './boardPlace'
 import { cssZoomOf } from './cssZoom'
 
 registerMessages({
@@ -854,6 +855,11 @@ export default function ExcalidrawCanvas({
     window.addEventListener(UI_ZOOM_EVENT, syncZoom)
     return () => window.removeEventListener(UI_ZOOM_EVENT, syncZoom)
   }, [syncZoom])
+
+  useEffect(() => {
+    const el = hostRef.current
+    if (el && api) return keepBoardPlace(el, api)
+  }, [api])
 
   // 画布尺寸变了(分栏拖动/窗口缩放),纸张的居中与钳制都得重算 —— 这条既不走 onChange 也不走 onScrollChange。
   useEffect(() => {
