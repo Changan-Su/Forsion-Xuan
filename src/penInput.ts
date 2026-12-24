@@ -81,9 +81,11 @@ function dropNascentStroke(app: Engine, id: string, e: unknown): void {
 const penRules = (st: BoardState): boolean => st.penMode || !st.penDetected
 
 /** 钩子 1:handleCanvasPointerDown 开头。返回 true = 这次按下不交给引擎。 */
-export function down(e: Ptr & { timeStamp: number; nativeEvent?: unknown }, st: BoardState, gesture: Gesture, app?: Engine): boolean {
+export function down(e: Ptr & { timeStamp: number; isPrimary?: boolean; nativeEvent?: unknown }, st: BoardState, gesture: Gesture, app?: Engine): boolean {
   if (e.pointerType === 'touch') {
     if (penId !== null && st.penMode) return true // ②
+    // 主触点 = 屏幕上没有别的手指:原来那根早就抬起了,只是抬起事件没到。引擎会补收它的笔画。
+    if (e.isPrimary) finger = null
     // ⑤ newElement 是这块画板的:手指画在另一块板上时不管
     if (finger && finger.id !== e.pointerId && st.newElement?.type === 'freedraw') {
       if (isWriting(finger, e.timeStamp)) return true

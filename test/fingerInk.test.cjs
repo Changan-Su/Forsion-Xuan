@@ -59,6 +59,14 @@ test('a contact that lands once the stroke is under way is a palm, whichever way
   assert.equal(far.seen.ups.length, 1)
 })
 
+test('a lost lift does not turn every later touch into a palm', () => {
+  const b = board()
+  b.go(180)
+  const next = { pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 90, clientY: 300, timeStamp: 5000 }
+  assert.equal(b.pen.down(next, b.app.state, { pointers: new Map() }, b.app), false)
+  assert.deepEqual(b.calls, [], 'the stroke stays: the engine closes it itself')
+})
+
 test('two fingers together are a pinch: the engine gets both and the first leaves no ink', () => {
   for (const [x, at] of [[112, 1080], [104, 3000]]) {
     const b = board()
