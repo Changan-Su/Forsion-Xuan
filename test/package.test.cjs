@@ -18,7 +18,7 @@ test('the npm entry activates one versioned core renderer', () => {
 
 test('the package contains the patched engine, styles and offline font files', () => {
   const engine = read('assets/excalidraw.js')
-  assert.ok(engine.includes('globalThis.__forsionPenPatch=6;'))
+  assert.ok(engine.includes('globalThis.__forsionPenPatch=7;'))
   assert.ok(engine.includes('globalThis.__forsionTextPatch=1;'))
   assert.ok(engine.includes('globalThis.__forsionShellPatch=4;'))
   // the renderer warns on every open when it expects another patch number than the engine carries

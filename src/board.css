@@ -6,7 +6,7 @@
      ⚠️ 它必须与画布同处一个层叠上下文:别拿带 z-index / opacity / transform 的容器包它,
      否则混合只发生在容器内部,网格立刻退化成一层灰蒙。
    - .amx-matte 用 clip-path 的 evenodd 挖出纸张那块洞:洞被裁掉 → 不参与命中测试,事件穿到画布;
-     洞外保留 → 事件被它吃掉 = 「越界不可画」(滚轮由 forwardWheel 转投,不至于连缩放都死)。 */
+     洞外保留 → 事件被它吃掉 = 「越界不可画」(滚轮和手指的移动、缩放转投给画布,见 ExcalidrawCanvas 的 forwardWheel 和 penInput 的 forwardTouch)。 */
 .amx-boardhost { position: relative; height: 100%; }
 /* 画布底色「跟纸面」(paper.ts):文件里底色是 transparent 时画布不画底,透出的就是这里。别指望宿主外层有底 ——
    台架、浮卡、分屏里白板背后经常一路透明到 body。写了颜色的白板画布自己会盖住这层。
@@ -20,7 +20,7 @@
   box-shadow: 0 0 0 1px var(--amx-grid-line); /* 有纸张时这圈就是纸边 */
 }
 .excalidraw.theme--dark .amx-grid { mix-blend-mode: screen; }
-.amx-matte { position: absolute; inset: 0; z-index: 3; background: var(--amx-matte); }
+.amx-matte { position: absolute; inset: 0; z-index: 3; background: var(--amx-matte); touch-action: none; }
 /* 页带两端的「新建页面」。必须画在遮罩之后(DOM 顺序)才点得到 —— 遮罩是吃指针事件的。 */
 .amx-pageadd {
   position: absolute; z-index: 3; transform: translate(-50%, -50%);

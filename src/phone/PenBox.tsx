@@ -1,5 +1,5 @@
 /** 手写优先的侧边笔盒(方案手机 C 的笔盒,「我替你定的细节」第 12 条):笔模式开着时出,竖在左侧 ——
- *  画笔、荧光笔、橡皮、套索,一道分隔,三支常用色。底部右侧一颗「手指平移」:笔模式下手指只平移(引擎 penModeSingleFingerPanning),
+ *  画笔、荧光笔、橡皮、套索,一道分隔,三支常用色。底部右侧一颗「手指平移」:笔模式下单指平移(引擎 penModeSingleFingerPanning),
  *  点它 = 关掉笔模式,回到底部工具岛(方案手机 B)。只有手指的设备永远不出(引擎只在见过笔之后才有笔模式)。
  *  挂在画布的 `.excalidraw` 根里;底部工具岛此时藏起(phone.css,看宿主上的 data-penbox)。 */
 import { useEffect, useState } from 'react'
@@ -16,7 +16,7 @@ registerMessages({
   'phoneboard.penBox': { zh: '笔盒', en: 'Pen box' },
   'phoneboard.lasso': { zh: '套索', en: 'Lasso' },
   'phoneboard.fingerPan': { zh: '手指平移', en: 'Finger pans' },
-  'phoneboard.fingerPanTip': { zh: '笔模式开着：手指只平移画布。点一下关掉笔模式', en: 'Pen mode is on: fingers only move the canvas. Tap to turn pen mode off' },
+  'phoneboard.fingerPanTip': { zh: '笔模式开着：单指移动画布，双指缩放。点一下关掉笔模式', en: 'Pen mode is on: one finger moves the canvas, two fingers zoom. Tap to turn pen mode off' },
 })
 
 /** 笔盒里的三支色:黑、红、蓝(方案图 C)。 */

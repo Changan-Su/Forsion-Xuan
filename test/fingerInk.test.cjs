@@ -177,3 +177,101 @@ test('the page zoom is found with and without currentCSSZoom', () => {
   assert.equal(cssZoomOf({ ...pane, currentCSSZoom: 1.1 }), 1.1)
   assert.equal(cssZoomOf(null), 1)
 })
+
+/** Two fingers on one board, 200 px apart. `st` is the engine's state object; a new one means the last view was committed. */
+function pinch({ types = ['touch', 'touch'], boards = ['a', 'a'], fingers = [[100, 100], [300, 100]] } = {}) {
+  const { moveTouch, pinchView } = load('src/penInput.ts')
+  const gesture = {
+    pointers: new Map(fingers.map(([x, y], i) => [i + 1, { x, y }])),
+    forsionContacts: new Map(fingers.map((_, i) => [i + 1, { pointerType: types[i], isPrimary: !i, editorId: boards[i] }])),
+  }
+  const state = (v = { scrollX: 0, scrollY: 0, zoom: 1 }) => ({ scrollX: v.scrollX, scrollY: v.scrollY, zoom: { value: v.zoom }, offsetLeft: 20, offsetTop: 40 })
+  const move = (pointerId, clientX, clientY = 100) => moveTouch(gesture, { pointerId, clientX, clientY }, 'a')
+  const frame = st => pinchView(gesture, st, z => Math.min(Math.max(z, 0.1), 30))
+  /** The scene point on screen at (x, y). */
+  const under = (v, x, y) => [(x - 20) / v.zoom - v.scrollX, (y - 40) / v.zoom - v.scrollY].map(n => +n.toFixed(6))
+  return { gesture, state, move, frame, under }
+}
+
+test('two fingers zoom around the point between them, whether or not the engine committed in between', () => {
+  for (const commit of [true, false]) {
+    const p = pinch()
+    let st = p.state()
+    const held = p.under({ scrollX: 0, scrollY: 0, zoom: 1 }, 200, 100)
+    let view
+    for (let i = 1; i <= 20; i++) {
+      p.move(1, 100 - i * 5)
+      p.move(2, 300 + i * 5)
+      view = p.frame(st)
+      if (commit) st = p.state(view)
+      assert.deepEqual(p.under(view, 200, 100), held)
+    }
+    assert.ok(Math.abs(view.zoom - 400 / 216) < 1e-9, `zoom ${view.zoom}`)
+  }
+})
+
+test('zoom starts 16 px in, also when one frame crosses that and more', () => {
+  const at = x => { const p = pinch(); p.move(2, x); return p.frame(p.state()).zoom }
+  assert.equal(at(315), 1)
+  assert.ok(Math.abs(at(400) - 300 / 216) < 1e-9)
+  assert.ok(Math.abs(at(200) - 100 / 184) < 1e-9)
+})
+
+test('two fingers sweeping together never zoom, though they are reported one after the other', () => {
+  const p = pinch()
+  let st = p.state()
+  for (let i = 1; i <= 10; i++) {
+    p.move(1, 100 + i * 40)
+    p.move(2, 300 + i * 40)
+    const view = p.frame(st)
+    st = p.state(view)
+    assert.deepEqual([view.zoom, view.scrollX], [1, i * 40])
+  }
+})
+
+test('the finger that stays pans on; a single finger, a pen and a third finger are left to the engine', () => {
+  const p = pinch()
+  p.move(2, 400)
+  const view = p.frame(p.state())
+  p.gesture.pointers.delete(1)
+  assert.equal(p.move(2, 430, 120), true)
+  const pan = p.frame(p.state(view))
+  assert.equal(pan.zoom, view.zoom)
+  assert.deepEqual(p.under(pan, 430, 120), p.under(view, 400, 100))
+  for (const other of [
+    { fingers: [[100, 100]] },
+    { types: ['touch', 'pen'] },
+    { fingers: [[100, 100], [300, 100], [500, 100]], types: ['touch', 'touch', 'touch'], boards: ['a', 'a', 'a'] },
+  ]) {
+    const q = pinch(other)
+    assert.equal(q.move(1, 130), false)
+    assert.deepEqual([q.gesture.pointers.get(1).x, q.gesture.forsionPinch], [100, undefined])
+  }
+})
+
+test('a finger on each of two boards moves neither, and a new first finger clears the ones whose lift was lost', () => {
+  const p = pinch({ boards: ['a', 'b'] })
+  assert.equal(p.move(1, 130), true)
+  assert.equal(p.frame(p.state()), undefined)
+  const host = {}
+  const pen = load('src/penInput.ts', { window: { addEventListener() {} }, globalThis: host })
+  pen.installPenInput()
+  const hook = host.__forsionPenInput ?? {}
+  const gesture = { pointers: new Map([[1, {}], [2, {}], [9, {}]]), forsionContacts: new Map([[1, { pointerType: 'touch', isPrimary: true }], [2, { pointerType: 'touch', isPrimary: false }], [9, { pointerType: 'pen', isPrimary: true }]]) }
+  hook.trackContact(gesture, { pointerId: 3, pointerType: 'touch', isPrimary: true }, 'a', id => { gesture.pointers.delete(id); gesture.forsionContacts.delete(id) })
+  assert.deepEqual([...gesture.forsionContacts.keys()], [9, 3])
+})
+
+test('off the page, a finger that would draw only waits for a second one; one that pans goes through, and a pen is never forwarded', () => {
+  for (const [state, blocked] of [[{ penMode: false }, true], [{ penMode: true }, false], [{ penMode: true, tool: 'text' }, true], [{ penMode: false, tool: 'hand' }, false]]) {
+    const sent = []
+    const pen = load('src/penInput.ts', { __forsionPenPatch: 7, PointerEvent: class { constructor(type, init) { Object.assign(this, init, { type }) } } })
+    const gesture = { pointers: new Map() }
+    const st = { penMode: state.penMode, penDetected: state.penMode, activeTool: { type: state.tool ?? 'freedraw' } }
+    const canvas = { dispatchEvent: e => sent.push(pen.down(e, st, gesture, { id: 'a', removeGesturePointer() {} })) }
+    const press = { pointerId: 5, pointerType: 'touch', isPrimary: true, clientX: 8, clientY: 9 }
+    pen.forwardTouch(press, canvas)
+    pen.forwardTouch({ ...press, pointerType: 'pen' }, canvas)
+    assert.deepEqual([sent, gesture.pointers.size], [[blocked], blocked ? 1 : 0], JSON.stringify(state))
+  }
+})
