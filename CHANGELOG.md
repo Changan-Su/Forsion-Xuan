@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+- Finger writing on phones is unbroken and stays under the finger, including on older Android WebViews. Resting a palm while you write no longer ends the stroke, and a pinch no longer leaves a mark on the board.
+- Writing, panning and zooming are lighter on boards with many strokes.
+- 在手机上用手指书写不再断笔，墨迹跟着手指走，旧版 Android WebView 上也一样。书写途中手掌碰到屏幕不会中断笔画，双指缩放也不会在白板上留下痕迹。
+- 笔画很多的白板，书写、平移和缩放更流畅。
+
 ## 0.2.4
 
 - On phones, reopening a board restores the saved pen tool after the drawing scene loads. Selection controls stay visible above the drawer.
