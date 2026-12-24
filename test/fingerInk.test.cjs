@@ -140,3 +140,12 @@ test('the signature follows edits, removals, tombstones and order', () => {
   assert.equal(sig([{ ...a }, { ...b }]), base)
   for (const next of [[a], [b, a], [a, { ...b, versionNonce: 23 }], [a, { ...b, version: 5 }], [a, { ...b, isDeleted: true }]]) assert.notEqual(sig(next), base)
 })
+
+test('the page zoom is found with and without currentCSSZoom', () => {
+  const body = { zoom: '1.15', parentElement: { zoom: '1', parentElement: null } }
+  const pane = { zoom: 'normal', parentElement: { zoom: '0.8', parentElement: body } }
+  const { cssZoomOf } = load('src/cssZoom.ts', { getComputedStyle: e => ({ zoom: e.zoom }) })
+  assert.ok(Math.abs(cssZoomOf(pane) - 0.92) < 1e-9)
+  assert.equal(cssZoomOf({ ...pane, currentCSSZoom: 1.1 }), 1.1)
+  assert.equal(cssZoomOf(null), 1)
+})

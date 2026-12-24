@@ -64,6 +64,7 @@ import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
 import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
+import { cssZoomOf } from './cssZoom'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -841,7 +842,7 @@ export default function ExcalidrawCanvas({
   const syncZoom = useCallback((): void => {
     const el = hostRef.current
     if (!el) return
-    const z = (el.parentElement as (HTMLElement & { currentCSSZoom?: number }) | null)?.currentCSSZoom ?? 1
+    const z = cssZoomOf(el.parentElement)
     const next = Math.abs(z - 1) > 1e-6 ? String(1 / z) : ''
     if (el.style.zoom !== next) el.style.zoom = next
     setHostZoom((cur) => (cur === next ? cur : next))
