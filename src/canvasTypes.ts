@@ -11,7 +11,9 @@ export interface CanvasProps {
   settings: BoardSettings
   /** 只传**改动的字段**:两次点击间设置还没落盘,传整份会把上一次改回去(见 drawingStore.setSettings)。 */
   onSettings: (patch: Partial<BoardSettings>) => void
-  onSceneChange: (readScene: () => string, penDown: boolean) => void
+  /** `inProgress` = a contact is down (drawing, dragging, erasing): keep the reader and call it when saving. Otherwise read now.
+   *  Panning and zooming do not repeat the call per frame (sceneEmit.ts). */
+  onSceneChange: (readScene: () => string, inProgress: boolean) => void
   /** Right-click "Send to Tangu" (agentMenu.tsx): with a selection, the element / canvas menu gets that item on top and
    *  clicking it hands the host a BoardSelectionRef. Absent = no item (older hosts unchanged). */
   onSendToAgent?: (ref: BoardSelectionRef) => void
