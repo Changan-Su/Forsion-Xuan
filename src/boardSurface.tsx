@@ -12,6 +12,7 @@
  *    贴着两头用的调用方真出现了再把钳制挪到调用方的口径上。
  *  笔还是白板那七支(pens.ts),套笔用的是白板笔排的同一个函数。
  */
+import { keepBoardPlace } from './boardPlace'
 import { cssZoomOf } from './cssZoom'
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
@@ -131,9 +132,12 @@ export function mountPluginBoard(el: HTMLElement, initial: PluginBoardOptions): 
     api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER })
     if (o.scene.files) api.addFiles(Object.values(o.scene.files as BinaryFiles))
   }
+  let offPlace: (() => void) | null = null
   const bind = (next: ExcalidrawImperativeAPI | null): void => {
     if (!alive) return
     api = next
+    offPlace?.()
+    offPlace = api ? keepBoardPlace(el, api) : null
     if (!api) return
     if (sceneStale) pushScene()
     pushStyle()
@@ -163,6 +167,7 @@ export function mountPluginBoard(el: HTMLElement, initial: PluginBoardOptions): 
     if (api) o.scene = { elements: api.getSceneElements(), files: api.getFiles() }
     alive = false
     api = null
+    offPlace?.()
     window.removeEventListener(UI_ZOOM_EVENT, syncZoom)
     ro?.disconnect()
   })
