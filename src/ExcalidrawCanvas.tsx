@@ -64,6 +64,7 @@ import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
 import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
+import { sceneRead } from './penInput'
 import { cssZoomOf } from './cssZoom'
 
 registerMessages({
@@ -1024,7 +1025,7 @@ export default function ExcalidrawCanvas({
             // lift compares them.
             const rest = inProgress ? '' : serializeAsJSON([], appState, {}, 'local') + Object.values(files).map(f => `${f.id}:${f.version ?? 0}`).join()
             sceneEmitter.change(elementsSignature(elements) + rest, inProgress,
-              busy => onSceneChange(() => serializeAsJSON(elements, appState, files, 'local'), busy))
+              busy => onSceneChange(() => { sceneRead(); return serializeAsJSON(elements, appState, files, 'local') }, busy))
           }
         }}
       >

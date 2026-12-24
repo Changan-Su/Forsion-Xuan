@@ -23,7 +23,10 @@ function board({ pointerType = 'touch', tool = 'freedraw' } = {}) {
     state: { penMode: false, penDetected: false, activeTool: { type: tool }, newElement: null },
     maybeCleanupAfterMissingPointerUp: () => calls.push('cleanup'),
     updateScene: ({ elements, captureUpdate }) => calls.push(`${captureUpdate} ${elements.map(e => `${e.id}@${e.version}${e.isDeleted ? ' deleted' : ''}`)}`),
-    scene: { getElementsIncludingDeleted: () => [other, { id: 'stroke', version: 4 }] },
+    scene: {
+      getElementsIncludingDeleted: () => [other, { id: 'stroke', version: 4 }],
+      replaceAllElements: els => calls.push(`left ${els.map(e => e.id)}`),
+    },
   }
   const gesture = { pointers: new Map() }
   const ds = {}
@@ -81,8 +84,16 @@ test('two fingers together are a pinch: the engine gets both and the first leave
     const b = board()
     b.go(x)
     assert.equal(b.second(at), false)
-    assert.deepEqual(b.calls, ['cleanup', 'NEVER kept@1,stroke@5 deleted'], 'a tombstone: the mark may be in the file already')
+    assert.deepEqual(b.calls, ['cleanup', 'left kept'], 'nobody saw the mark, so nothing is left to save')
   }
+})
+
+test("a pinch's first mark that the host has read leaves a tombstone, outside the undo history", () => {
+  const b = board()
+  b.go(104)
+  b.pen.sceneRead()
+  assert.equal(b.second(3000), false)
+  assert.deepEqual(b.calls, ['cleanup', 'NEVER kept@1,stroke@5 deleted'])
 })
 
 test('cleanup hands the engine the new press: it forgets the pointer of whatever event it gets', () => {

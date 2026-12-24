@@ -54,15 +54,15 @@ type SceneItem = { id: string; version: number }
 type Engine = {
   maybeCleanupAfterMissingPointerUp(e: unknown): void
   updateScene(data: { elements: readonly SceneItem[]; captureUpdate: 'NEVER' }): void
-  scene: { getElementsIncludingDeleted(): readonly SceneItem[] }
+  scene: { getElementsIncludingDeleted(): readonly SceneItem[]; replaceAllElements(els: readonly SceneItem[]): void }
 }
 type ToScene = (e: { clientX: number; clientY: number }) => { x: number; y: number }
 
 /** 正在画的那支笔;按着的手指(都是全局唯一的 pointerId,多块白板共用没问题) */
 let penId: number | null = null
 const touchIds = new Set<number>()
-/** 正在写字的手指,按 pointerId 记:在哪块画板上、落点、时刻、离落点最远到过哪里(CSS px) */
-type Finger = { app?: Engine; x: number; y: number; t: number; reach: number }
+/** 正在写字的手指,按 pointerId 记:在哪块画板上、落点、时刻、离落点最远到过哪里(CSS px)、落下时宿主读过几次画面 */
+type Finger = { app?: Engine; x: number; y: number; t: number; reach: number; reads: number }
 const fingers = new Map<number, Finger>()
 
 /** 捏合的两根手指几乎同时落下,落下前也不会走远。走出这么远,或者走了一小段又过了这么久,就是在写字。 */
@@ -72,13 +72,18 @@ const WRITING_MS = 200
 const isWriting = (f: Finger, now: number): boolean =>
   f.reach >= WRITING_REACH || (f.reach >= WRITING_MIN_REACH && now - f.t >= WRITING_MS)
 
+let reads = 0
+/** 宿主读走了一份画面:正在画的那一笔从此可能已经在文件里、在别的设备上。 */
+export const sceneRead = (): void => { reads++ }
+
 /** 收掉还没写开的那一笔,再把它删掉。引擎自己只删不足 10 点的笔画;采样全收以后,手指停几十毫秒就过了 10 点。
- *  留删除标记,不直接从数组里拿走:这一笔可能已经存进文件或到了别的设备,没有标记的话合并时会被加回来。
- *  标记要做成新对象交给 updateScene:NEVER 让它不进撤销历史,而引擎是拿它和画板上现有的那个比出改动的,就地改就比不出来了。 */
-function dropNascentStroke(app: Engine, id: string, e: unknown): void {
+ *  宿主没读过它就直接拿走:画笔工具下每次双指缩放都走这里,留标记等于每缩放一次就写一次盘、文件多一个元素。
+ *  读过的要留删除标记,没有标记的话合并时会被加回来。标记要做成新对象交给 updateScene:NEVER 让它不进撤销历史,而引擎是拿它和画板上现有的那个比出改动的,就地改就比不出来了。 */
+function dropNascentStroke(app: Engine, id: string, e: unknown, seen: boolean): void {
   app.maybeCleanupAfterMissingPointerUp(e)
   const elements = app.scene.getElementsIncludingDeleted()
   if (!elements.some((el) => el.id === id)) return
+  if (!seen) return app.scene.replaceAllElements(elements.filter((el) => el.id !== id))
   const mark = { isDeleted: true, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() }
   app.updateScene({
     elements: elements.map((el) => (el.id === id ? { ...el, ...mark, version: el.version + 1 } : el)),
@@ -99,7 +104,7 @@ export function down(e: Ptr & { timeStamp: number; isPrimary?: boolean; nativeEv
     const writer = [...fingers].find(([id, f]) => id !== e.pointerId && f.app === app)?.[1]
     if (writer && st.newElement?.type === 'freedraw') {
       if (isWriting(writer, e.timeStamp)) return true
-      if (app) dropNascentStroke(app, st.newElement.id, e.nativeEvent)
+      if (app) dropNascentStroke(app, st.newElement.id, e.nativeEvent, reads !== writer.reads)
     }
     touchIds.add(e.pointerId)
     return false
@@ -127,7 +132,7 @@ export function wrap<U extends (e: PointerEvent) => void>(
   const touch = e.pointerType === 'touch'
   if (e.pointerType !== 'pen' && !(touch && drawing)) return [move, up]
   const pid = e.pointerId
-  const writer: Finger | null = touch ? { app, x: e.clientX, y: e.clientY, t: e.timeStamp, reach: 0 } : null
+  const writer: Finger | null = touch ? { app, x: e.clientX, y: e.clientY, t: e.timeStamp, reach: 0, reads } : null
   if (writer) fingers.set(pid, writer)
   else penId = pid
   const strict = touch || penRules(st)
