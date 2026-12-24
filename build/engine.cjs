@@ -58,7 +58,7 @@ const PEN_PATCHES = [
   // 钩子 2:按下后建拖动监听。`l` = pointerDownState,`t` = 这次按下的事件,`He` = viewportCoordsToSceneCoords
   [
     'let c=this.onPointerMoveFromPointerDownHandler(l),C=this.onPointerUpFromPointerDownHandler(l),',
-    `let[c,C]=(${PEN_HOOK}?.wrap??((a,b)=>[a,b]))(this.onPointerMoveFromPointerDownHandler(l),this.onPointerUpFromPointerDownHandler(l,t.pointerId),l,t,this.state,A=>He(A,this.state)),`,
+    `let[c,C]=(${PEN_HOOK}?.wrap??((a,b)=>[a,b]))(this.onPointerMoveFromPointerDownHandler(l),this.onPointerUpFromPointerDownHandler(l,t.pointerId),l,t,this.state,A=>He(A,this.state),this),`,
   ],
   // Reduce trailing at tight corners on new plain stylus strokes. Named brushes use
   // their own stroke options, saved strokes retain their original streamline.

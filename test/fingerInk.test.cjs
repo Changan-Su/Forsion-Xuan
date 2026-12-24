@@ -18,11 +18,12 @@ function load(rel, globals = {}) {
 function board({ pointerType = 'touch', tool = 'freedraw' } = {}) {
   const pen = load('src/penInput.ts')
   const calls = []
-  const other = { id: 'kept' }
+  const other = { id: 'kept', version: 1 }
   const app = {
     state: { penMode: false, penDetected: false, activeTool: { type: tool }, newElement: null },
     maybeCleanupAfterMissingPointerUp: () => calls.push('cleanup'),
-    scene: { getElementsIncludingDeleted: () => [other, { id: 'stroke' }], replaceAllElements: els => calls.push(els.map(e => e.id).join()) },
+    updateScene: ({ elements, captureUpdate }) => calls.push(`${captureUpdate} ${elements.map(e => `${e.id}@${e.version}${e.isDeleted ? ' deleted' : ''}`)}`),
+    scene: { getElementsIncludingDeleted: () => [other, { id: 'stroke', version: 4 }] },
   }
   const gesture = { pointers: new Map() }
   const ds = {}
@@ -30,7 +31,7 @@ function board({ pointerType = 'touch', tool = 'freedraw' } = {}) {
   const move = Object.assign(() => { seen.moves++ }, { flush() {} })
   const press = { pointerId: 1, pointerType, clientX: 100, clientY: 100, timeStamp: 1000 }
   assert.equal(pen.down(press, app.state, gesture, app), false)
-  const [onMove, onUp] = pen.wrap(move, e => seen.ups.push(e), ds, press, app.state, e => ({ x: e.clientX, y: e.clientY }))
+  const [onMove, onUp] = pen.wrap(move, e => seen.ups.push(e), ds, press, app.state, e => ({ x: e.clientX, y: e.clientY }), app)
   app.state.newElement = { id: 'stroke', type: tool }
   const go = (x, extra = {}) => onMove({ pointerId: 1, pointerType, clientX: x, clientY: 100, pressure: 0.5, ...extra })
   const second = timeStamp => pen.down({ pointerId: 2, pointerType: 'touch', clientX: 300, clientY: 600, timeStamp }, app.state, gesture, app)
@@ -59,6 +60,14 @@ test('a contact that lands once the stroke is under way is a palm, whichever way
   assert.equal(far.seen.ups.length, 1)
 })
 
+test('a stroke on another board does not decide what a touch on this one is', () => {
+  const b = board()
+  b.go(180)
+  const elsewhere = { state: { penMode: false, activeTool: { type: 'freedraw' }, newElement: { id: 'x', type: 'freedraw' } } }
+  assert.equal(b.pen.down({ pointerId: 2, pointerType: 'touch', timeStamp: 1300 }, elsewhere.state, { pointers: new Map() }, elsewhere), false)
+  assert.equal(b.second(1300), true)
+})
+
 test('a lost lift does not turn every later touch into a palm', () => {
   const b = board()
   b.go(180)
@@ -72,7 +81,7 @@ test('two fingers together are a pinch: the engine gets both and the first leave
     const b = board()
     b.go(x)
     assert.equal(b.second(at), false)
-    assert.deepEqual(b.calls, ['cleanup', 'kept'])
+    assert.deepEqual(b.calls, ['cleanup', 'NEVER kept@1,stroke@5 deleted'], 'a tombstone: the mark may be in the file already')
   }
 })
 
