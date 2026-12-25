@@ -59,7 +59,8 @@
 .amx-boardhost .excalidraw .amx-pagepill-n { min-width: 56px; }
 .amx-boardhost .excalidraw .amx-pagepill span.amx-pagepill-n { cursor: default; }
 .amx-boardhost .excalidraw .amx-pagepill .amx-pagepill-add { padding: 0 10px 0 8px; }
-.amx-boardhost .excalidraw .amx-pagepill button:disabled { opacity: 0.35; cursor: default; }
+.amx-boardhost .excalidraw .amx-pagepill button:disabled { cursor: default; }
+.amx-boardhost .excalidraw .amx-pagepill button:disabled svg { opacity: 0.35; }
 .amx-boardhost .excalidraw .amx-pagepill button:not(:disabled):hover { background-image: linear-gradient(var(--button-hover-bg, rgba(127, 127, 127, 0.12)) 0 0); }
 .amx-boardhost .excalidraw .amx-pagepill[data-mid] { inset-inline-end: auto; left: 50%; transform: translateX(-50%); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill { inset-inline-end: auto; left: 50%; transform: translateX(-50%); bottom: calc(var(--amx-foot, 64px) + 8px); box-shadow: var(--shadow-island); }
