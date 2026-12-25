@@ -304,6 +304,12 @@ export function clampViewport(
   return settled ? null : { scrollX, scrollY, zoom }
 }
 
+/** 画面是不是已经停在页带尾巴上(差几个像素也算)。 */
+export function atStripEnd(s: BoardSettings, v: Viewport, bounds: Bounds | null, opts: { pads?: Pads; minZoom?: number }): boolean {
+  const end = clampViewport(s, { ...v, ...(s.flow === 'h' ? { scrollX: -1e7 } : { scrollY: -1e7 }) }, bounds, opts)
+  return !!end && end.zoom === v.zoom && Math.abs(s.flow === 'h' ? end.scrollX - v.scrollX : end.scrollY - v.scrollY) * v.zoom < 4
+}
+
 /** 拖过了页带尾巴多少(画布 CSS px);没拖过 → 0。`next` = clampViewport 给出的落点。 */
 export function pullPastEnd(s: BoardSettings, v: { scrollX: number; scrollY: number; zoom: number }, next: { scrollX: number; scrollY: number; zoom: number } | null): number {
   if (!next || next.zoom !== v.zoom) return 0

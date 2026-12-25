@@ -144,6 +144,17 @@ async function openPaperPanel(t) {
 
 async function touchOnly(t) {
   const { page, size } = t
+  if (size.width < A4.w) {
+    // What a canvas that opened at 100% left behind, scrolled to the third page
+    const y = -(2 * A4.stride + 100)
+    await t.open([box('a', 40, 60)], { pageLast: 3 }, { x: -200, y, z: 1 })
+    const p3 = (await t.pages())[2]
+    check(t.name('a remembered 100% that was never chosen opens at page width, same page'), p3.w <= size.width && p3.y < size.height / 2 && p3.y + p3.h > size.height / 2, `w ${p3.w.toFixed(0)} y ${p3.y.toFixed(0)}`)
+    await t.open([box('a', 40, 60)], { pageLast: 3 }, { x: -200, y, z: 1, fit: 1 })
+    check(t.name('a 100% the reader chose is kept'), Math.abs((await t.pages())[2].w - A4.w) < 1)
+    check(t.name('views are reported with the mark'), (await t.cam())?.fit === 1)
+  }
+
   await t.open([box('a', 40, 60)], { pageLast: 2 })
   await page.locator('.amx-tool[title^="Hand"]').click()
   await t.settle(150)
@@ -157,11 +168,18 @@ async function touchOnly(t) {
   const floor = Math.min(before.w, after.w)
   check(t.name('a pinch below the floor follows the fingers and comes back'), held.w < floor * 0.8 && after.h <= size.height + 1 && after.w >= Math.min(before.w, size.width * 0.5) * 0.7, `held ${held.w.toFixed(0)} → ${after.w.toFixed(0)} (opened ${before.w.toFixed(0)})`)
 
-  await t.open([box('a', 40, 60)], { pageLast: 2 })
+  const count = async () => (await t.pages()).length
+  const swipe = async (from, to) => (await t.touch([[[mid[0], mid[1] + from], [mid[0], mid[1] - to]]], 8))()
+  await t.open([box('a', 40, 60), box('c', 40, 2 * A4.stride + 60)], {})
+  await page.locator('.amx-tool[title^="Hand"]').click()
+  for (let i = 0; i < 14; i++) { await swipe(150, 180); await t.settle(120) }
+  await t.settle()
+  check(t.name('swiping hard past the end leaves one blank page at most'), (await count()) === 4, `${await count()} pages`)
+
+  await t.open([box('a', 40, 60), box('c', 40, 2 * A4.stride + 60)], {})
   await page.locator('.amx-tool[title^="Hand"]').click()
   for (let i = 0; i < 10; i++) await t.wheel(0, 900)
   await t.settle()
-  const count = async () => (await t.pages()).length
   const n = await count()
   lift = await t.touch([[[mid[0], mid[1] + 60], [mid[0], mid[1] + 20]]])
   const label = () => page.locator(AFTER).textContent()

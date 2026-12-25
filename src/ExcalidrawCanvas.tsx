@@ -50,6 +50,7 @@ import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/ty
 import { reconcileElements, sameElements, type SceneElement, type SceneLike } from './reconcile'
 import { registerMessages, useI18n } from '@xuan/host'
 import {
+  atStripEnd,
   clampViewport,
   elementBounds,
   pageRange,
@@ -574,6 +575,8 @@ export default function ExcalidrawCanvas({
 
   /** Follow a turn's additions on this canvas only. Camera changes stay outside the write's undo step. */
   const agentView = useRef<AgentViewState | null>(null)
+  /** 跟随时要的画面被纸张边界纠偏过:纠偏前的那一份。 */
+  const asked = useRef<Camera | null>(null)
   const pendingPaperBounds = useRef<Bounds | null>(null)
   const rightHeld = useRef(false)
   const boardFocus = useRef<EventTarget | null>(null)
@@ -596,6 +599,7 @@ export default function ExcalidrawCanvas({
         bounds: getCommonBounds,
       })
       agentView.current = state
+      asked.current = null
       if (!next) return
       // onScrollChange can run before onChange publishes the new page range.
       pendingPaperBounds.current = settings.paper ? elementBounds(after) : null
@@ -782,14 +786,16 @@ export default function ExcalidrawCanvas({
     [api, stopGlide],
   )
 
-  /** 这一次触摸:按下时的缩放。鼠标和笔 = null。手指拖出界不当场顶住,松手再弹回来。 */
-  const finger = useRef<{ zoom: number } | null>(null)
+  /** 这一次触摸:按下时的缩放,以及那时画面是不是已经停在页带尾巴上。鼠标和笔 = null。手指拖出界不当场顶住,松手再弹回来。 */
+  const finger = useRef<{ zoom: number; atEnd: boolean } | null>(null)
   /** 还按在屏幕上的手指。不能只看 cursorButton:手指刚按下时引擎还会报一两次「没按着」。 */
   const touches = useRef(new Set<number>())
   /** 手指把页带尾巴拖出去了多远(见 PULL_ADD);按钮的字跟着换。 */
   const pull = useRef(0)
   const [pullHint, setPullHint] = useState<'pull' | 'release' | null>(null)
   const canAdd = !preview && !viewMode && !!settings.paper
+  /** 能不能拖过末尾来加页。末页还空着就不加:连着快划到底时,每划一下都会多出一张空白页。 */
+  const canPull = canAdd && floor.max >= range.max
 
   /** 加完页滑过去:页数要等宿主存完设置才变,先记着去哪一页。 */
   const goPage = useRef<number | null>(null)
@@ -818,14 +824,18 @@ export default function ExcalidrawCanvas({
       if (!api || clamping.current || glide.current || goPage.current !== null) return view // 正在下发或正要滑去新页,别自激
       const st = api.getAppState()
       const camera = { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value }
-      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds, { pads: pads.current, minZoom: minZoom.current })
+      // 跟着 Agent 画的画面要装得下它这一轮画的所有页,不设缩小下限;用户自己一动就恢复
+      const turn = agentView.current
+      // 纠偏过的画面下一拍才提交,中间引擎还会再报一次纠偏前的(asked)
+      const following = !!turn?.camera && (sameCamera(turn.camera, camera) || (!!asked.current && sameCamera(asked.current, camera)))
+      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds, { pads: pads.current, minZoom: following ? 0 : minZoom.current })
       // ⚠️ 按着鼠标时绝不纠偏:excalidraw 是按**当下的** scrollX/zoom 把指针换算成场景坐标的,
       //    半途改视口 = 正在画的那一笔从光标底下滑开(表现就是「光标和实际作用位置偏移」)。
       //    松手后 cursorButton 翻回 up 会再来一次事件,那时补纠。
       const down = st.cursorButton === 'down' || touches.current.size > 0
       const touch = finger.current
-      // 捏合不算拖页:缩放变了就不加页
-      pull.current = canAdd && touch && Math.abs(camera.zoom - touch.zoom) < 1e-3 ? (down ? pullPastEnd(settings, camera, next) : pull.current) : 0
+      // 捏合不算拖页:缩放变了就不加页。从页带中间一路划下来的也不算,要停在末尾以后再拖
+      pull.current = canPull && touch?.atEnd && Math.abs(camera.zoom - touch.zoom) < 1e-3 ? (down ? pullPastEnd(settings, camera, next) : pull.current) : 0
       if (down) {
         setPullHint(pull.current >= PULL_ADD ? 'release' : pull.current > 8 ? 'pull' : null)
         return view
@@ -840,9 +850,9 @@ export default function ExcalidrawCanvas({
       }
       if (!next) return view
       // The engine commits updateScene later. Only follow corrections to our own camera, never a user's pan.
-      const turn = agentView.current
-      if (turn?.camera && sameCamera(turn.camera, camera)) {
-        agentView.current = { ...turn, camera: next }
+      if (following && turn) {
+        asked.current = camera
+        agentView.current = { ...turn, camera: next } as AgentViewState
       }
       if (touch) {
         glideTo(next)
@@ -859,7 +869,7 @@ export default function ExcalidrawCanvas({
       }
       return { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom } as AppState['zoom'] }
     },
-    [api, settings, bounds, canAdd, addPage, glideTo],
+    [api, settings, bounds, canPull, addPage, glideTo],
   )
   const clampRef = useRef(clampView)
   clampRef.current = clampView
@@ -929,10 +939,13 @@ export default function ExcalidrawCanvas({
       const importedZoom = imported?.zoom?.value
       const remembered = initialViewport ?? (importedZoom && Number.isFinite(importedZoom)
         ? { x: imported?.scrollX ?? 0, y: imported?.scrollY ?? 0, z: clampNum(importedZoom, 0.1, 30) } : null)
-      // 没有上次的位置:纸张按页宽打开(不放大过 100%),页头露在工具岛下面
-      const zoom = remembered?.z ?? (page ? pageZooms(settings, st, pads.current)?.width : undefined) ?? 1
+      // 没有上次的位置:纸张按页宽打开(不放大过 100%),页头露在工具岛下面。
+      // 没带 fit 记号的 100% 是按 100% 打开的版本自动记下的,不是用户放大的:比页宽大就也按页宽打开,看到的还是那一段。
+      const wide = page ? pageZooms(settings, st, pads.current)?.width ?? 1 : 1
+      const stale = !!remembered && page && wide < 1 && remembered.z === 1 && !(initialViewport?.fit)
+      const zoom = stale ? wide : remembered?.z ?? wide
       const v = { scrollX: remembered?.x ?? (page ? (st.width / zoom - page.w) / 2 - page.x : b ? st.width / 2 - (minX + maxX) / 2 : 0),
-        scrollY: remembered?.y ?? (page ? (pads.current.top - (viewMode ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
+        scrollY: stale ? remembered.y + (st.height / zoom - st.height) / 2 : remembered?.y ?? (page ? (pads.current.top - (viewMode ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
       const c = clampViewport(settings, v, b, { pads: pads.current, minZoom: minZoom.current }) ?? v
       a.updateScene({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
@@ -1124,7 +1137,9 @@ export default function ExcalidrawCanvas({
         if (m !== mouse) setMouse(m)
         stopGlide()
         if (e.isPrimary) {
-          finger.current = e.pointerType === 'touch' && api ? { zoom: api.getAppState().zoom.value } : null
+          const st = e.pointerType === 'touch' ? api?.getAppState() : null
+          const at = st && { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }
+          finger.current = at ? { zoom: at.zoom, atEnd: atStripEnd(settings, at, bounds, { pads: pads.current, minZoom: minZoom.current }) } : null
           touches.current.clear() // 主触点按下 = 屏幕上没有别的手指,抬起事件丢了的一并清掉
         }
         if (e.pointerType === 'touch') touches.current.add(e.pointerId)
@@ -1159,7 +1174,7 @@ export default function ExcalidrawCanvas({
         onScrollChange={(scrollX, scrollY, zoom) => {
           const v = clampView({ scrollX, scrollY, zoom })
           layout(v)
-          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
+          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
         }}
         onChange={(elements, appState, files) => {
           // 引擎自己的帮助框(? 键 / 欢迎页提示)一律改开应用画的快捷键表(7.4);它那份带上游外链,CSS 也藏着(excalidrawTheme.css)。
@@ -1172,7 +1187,7 @@ export default function ExcalidrawCanvas({
           const v = clampView(appState)
           pendingPaperBounds.current = null
           layout(v)
-          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value })
+          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
           // 自建工具栏/面板是 portal 出去的,拿不到引擎的 React 数据流 —— 这里回捞那一小片。
           // 只比对三个字段,画一笔的过程中不会有一次重渲(理由见 boardUi.ts)。
           const so = appState.currentStrokeOptions

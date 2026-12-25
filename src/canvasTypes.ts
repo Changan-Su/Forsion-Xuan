@@ -4,8 +4,10 @@ import type { SceneLike } from './reconcile'
 export interface CanvasProps {
   initialData: Record<string, unknown>
   initialTools?: Record<string, unknown>
-  initialViewport?: { x: number; y: number; z: number } | null
-  onViewportChange?: (view: { x: number; y: number; z: number }) => void
+  /** The view last reported by onViewportChange for this board. Hand back everything it held: `fit` marks a view saved by a
+   *  canvas that opens paper boards at page width, so a 100% without it is not mistaken for the reader's own zoom. */
+  initialViewport?: { x: number; y: number; z: number; fit?: number } | null
+  onViewportChange?: (view: { x: number; y: number; z: number; fit?: number }) => void
   theme: 'light' | 'dark'
   langCode: string
   settings: BoardSettings
