@@ -1,16 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.2.6
 
+- In pen mode, two fingers can now zoom the board as well as move it, and the board stays under your fingers.
+- Ink lands where you touch on a board that slid into place.
 - Paper boards open at page width on phones, with the page below the toolbar. Zooming out stops at one whole page; with two fingers you can go further and the page comes back when you let go.
 - Adding a page is always one tap, one page, and the view moves to the new page. On touch screens you can also pull past the last page and let go. The button is no longer hidden by the bottom bar or by "Scroll back to content".
 - Changing the paper size, orientation or page layout keeps everything on its own page. If a page no longer fits, that page's content is scaled down together; while the board stays open, changing back or undoing restores both the paper and the content.
-- Two more papers next to lined, grid and blank: dotted and Cornell.
+- Notebook pages come on five papers: lined, grid, dotted, Cornell and blank. Boards that are not notebook pages keep their grid settings.
 - `Canvas` accepts `book`, which shows one page of a notebook. Swipe, scroll past the edge of the page, use the arrow or Page Up / Page Down keys, or tap the page pill to turn. On the last page, pull it sideways or tap the pill to add one. The host keeps one canvas per page file and mounts the next one in `onTurn` / `onAdd`. `pages.image(scene, settings, { width, lines })` draws one page as a WebP picture. Check the renderer's `pages?.version === 1` before using either.
+- 笔模式下，双指除了移动白板，也能缩放，白板跟着手指走。
+- 滑进来的白板，落笔处就是墨迹出现的地方。
 - 纸张白板在手机上按页宽打开，页头在工具栏下面。缩小到看得见一整页为止；双指可以捏得更小，松手会回来。
 - 点一次加一页，画面跟着到新页。触屏上也可以把最后一页继续往上拉，松手就加一页。按钮不再被底部工具栏或「滚动回到内容」盖住。
 - 换纸张大小、横竖方向或页面排布时，每页的内容留在自己那一页。新页放不下时，那一页的内容整体缩小；白板没关之前，换回来或撤销，纸张和内容都恢复原样。
-- 横线、方格、空白之外，多了点阵和康奈尔两种纸。
+- 笔记本的页有五种纸：横线、方格、点阵、康奈尔、空白。不是笔记本的白板，网格设置和原来一样。
 - `Canvas` 新增 `book` 属性，显示笔记本里的一页。横划、滚过页边、按方向键或 Page Up / Page Down、点页码都能翻页。在最后一页往旁边拉，或点页码旁的加号，就加一页。宿主一个页文件挂一块画布，在 `onTurn` / `onAdd` 里挂上下一块。`pages.image(scene, settings, { width, lines })` 把一页画成 WebP 图。用之前先看渲染器的 `pages?.version === 1`。
 
 ## 0.2.5

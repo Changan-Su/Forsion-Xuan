@@ -1,6 +1,6 @@
 {
   "name": "@forsion/xuan",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Whiteboard editor and shared drawing engine for pen input and PDF annotations.",
   "license": "Apache-2.0",
   "repository": {
