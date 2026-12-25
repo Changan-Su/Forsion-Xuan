@@ -13,7 +13,8 @@
    Desk 磁贴(preview)不铺:透出磁贴自己的卡面。 */
 .amx-boardhost:not([data-preview]) .excalidraw { background-color: var(--bg, var(--default-bg-color)); }
 .amx-boardhost .excalidraw { --amx-grid-line: #d3d3d9; --amx-matte: #e9e9ee; }
-.amx-boardhost .excalidraw.theme--dark { --amx-grid-line: #3a3a44; --amx-matte: #0b0b0e; }
+.amx-boardhost .excalidraw { --amx-rule-line: #b9b9c4; --amx-dot: #b4b4be; }
+.amx-boardhost .excalidraw.theme--dark { --amx-grid-line: #3a3a44; --amx-matte: #0b0b0e; --amx-rule-line: #5a5a66; --amx-dot: #60606c; }
 .amx-grid {
   position: absolute; z-index: 3; pointer-events: none;
   mix-blend-mode: multiply;
@@ -35,6 +36,34 @@
 /* 纸张白板不会滚丢(视口钳在页带里)。引擎这颗钮在画面里没有笔迹时就冒出来,正好压在末页的「新建页面」上。 */
 .amx-boardhost[data-paper] .excalidraw .scroll-back-to-content { display: none; }
 .amx-pageadd .amx-pageadd-del { padding: 5px 8px; }
+/* 笔记本:滑进来的邻页。画在遮罩之后、工具岛之下;自己是一个层叠上下文,线的混合只发生在这一页里。 */
+.amx-face { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; background: var(--bg, var(--default-bg-color)); box-shadow: 0 0 0 1px var(--amx-grid-line); }
+.amx-face img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.excalidraw.theme--dark .amx-face img { filter: invert(93%) hue-rotate(180deg); } /* 和引擎给画布的那条一样 */
+.amx-face-lines { position: absolute; inset: 0; mix-blend-mode: multiply; }
+.excalidraw.theme--dark .amx-face-lines { mix-blend-mode: screen; }
+.amx-face-hint { position: absolute; top: 40%; inset-inline-start: 28px; font-size: var(--ui-font-body, 13px); color: var(--text-muted, #777); white-space: nowrap; }
+.amx-boardhost[data-turning] .excalidraw { pointer-events: none; }
+/* 页码岛。皮照抄视图岛;手机上在工具岛上面居中,别处在右下角。 */
+.amx-boardhost .excalidraw .amx-pagepill {
+  position: absolute; z-index: 4; bottom: 16px; inset-inline-end: 16px;
+  display: flex; align-items: center; border-radius: var(--border-radius-lg); overflow: hidden;
+  background-color: var(--island-bg-color); box-shadow: 0 0 0 1px var(--color-surface-lowest);
+}
+.amx-boardhost .excalidraw .amx-pagepill button, .amx-boardhost .excalidraw .amx-pagepill-n {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: var(--lg-button-size, 2.25rem); height: var(--lg-button-size, 2.25rem); padding: 0 6px;
+  border: 0; border-radius: 0; background-color: var(--color-surface-low); color: var(--color-on-surface, inherit);
+  font: inherit; font-size: var(--ui-font-body, 13px); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+}
+.amx-boardhost .excalidraw .amx-pagepill-n { min-width: 56px; }
+.amx-boardhost .excalidraw .amx-pagepill span.amx-pagepill-n { cursor: default; }
+.amx-boardhost .excalidraw .amx-pagepill .amx-pagepill-add { padding: 0 10px 0 8px; }
+.amx-boardhost .excalidraw .amx-pagepill button:disabled { opacity: 0.35; cursor: default; }
+.amx-boardhost .excalidraw .amx-pagepill button:not(:disabled):hover { background-image: linear-gradient(var(--button-hover-bg, rgba(127, 127, 127, 0.12)) 0 0); }
+.amx-boardhost .excalidraw .amx-pagepill[data-mid] { inset-inline-end: auto; left: 50%; transform: translateX(-50%); }
+.amx-boardhost[data-phone] .excalidraw .amx-pagepill { inset-inline-end: auto; left: 50%; transform: translateX(-50%); bottom: calc(var(--amx-foot, 64px) + 8px); box-shadow: var(--shadow-island); }
+.amx-boardhost[data-phone] .excalidraw .amx-pagepill :is(button, .amx-pagepill-n) { background-color: transparent; }
 /* 左右排布时按钮立起来:横躺着要占掉一大条页外空间,竖起来只占十几像素,正好塞进页间的余量。
    两端各转一边,文字都朝着背离纸的方向读(右侧自上而下、左侧自下而上,竖排标签的惯例)。 */
 .amx-pageadd[data-flow='h'][data-end='after'] { transform: translate(-50%, -50%) rotate(90deg); }
