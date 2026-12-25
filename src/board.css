@@ -31,7 +31,9 @@
   border: 1px solid var(--amx-grid-line); background: var(--island-bg-color, #fff); color: var(--color-on-surface, inherit);
   opacity: 0.65; transition: opacity 0.12s ease;
 }
-.amx-pageadd:hover button { opacity: 1; }
+.amx-pageadd:hover button, .amx-pageadd[data-pull] button { opacity: 1; }
+/* 纸张白板不会滚丢(视口钳在页带里)。引擎这颗钮在画面里没有笔迹时就冒出来,正好压在末页的「新建页面」上。 */
+.amx-boardhost[data-paper] .excalidraw .scroll-back-to-content { display: none; }
 .amx-pageadd .amx-pageadd-del { padding: 5px 8px; }
 /* 左右排布时按钮立起来:横躺着要占掉一大条页外空间,竖起来只占十几像素,正好塞进页间的余量。
    两端各转一边,文字都朝着背离纸的方向读(右侧自上而下、左侧自下而上,竖排标签的惯例)。 */

@@ -1,0 +1,208 @@
+// Paper boards in the real canvas: opening size, zoom floor, adding pages, and content that follows its page.
+// Run after `npm run build`: npm run smoke:paper
+const assert = require('node:assert/strict')
+const { openAgentPage } = require('./agent-page.cjs')
+
+const A4 = { w: 794, h: 1123, stride: 1123 + 48 }
+const box = (id, x, y, w = 60, h = 40) => ({
+  id, type: 'rectangle', x, y, width: w, height: h, angle: 0, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid',
+  strokeWidth: 2, strokeStyle: 'solid', roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: 1, version: 2,
+  versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false,
+})
+const scene = (elements) => ({ type: 'excalidraw', version: 2, elements, appState: { viewBackgroundColor: '#ffffff' }, files: {} })
+
+const results = []
+const check = (name, ok, detail) => {
+  results.push(ok)
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`)
+}
+
+async function device(name, options, size, run) {
+  const h = await openAgentPage(options)
+  const { page } = h
+  await page.addStyleTag({ content: '#canvas{width:100vw;height:100vh}' })
+  if (!options.phone && !options.touch) await page.setViewportSize(size)
+  const cdp = await page.context().newCDPSession(page)
+  const tools = {
+    h, page, size, name: (s) => `${name}: ${s}`,
+    open: async (elements, settings, viewport) => {
+      await h.mountCanvas(scene(elements), { settings: { paper: 'A4', ...settings }, viewport })
+      await page.locator('.amx-grid').first().waitFor()
+      await page.waitForTimeout(250)
+    },
+    pages: () => page.evaluate(() => [...document.querySelectorAll('.amx-grid')].map((g) => { const r = g.getBoundingClientRect(); return { page: +g.dataset.page, x: r.x, y: r.y, w: r.width, h: r.height } })),
+    cam: () => page.evaluate(() => window.__canvasCamera),
+    settle: (ms = 450) => page.waitForTimeout(ms),
+    wheel: async (dx, dy, ctrl, at = [size.width / 2, size.height / 2]) => {
+      await page.mouse.move(...at)
+      if (ctrl) await page.keyboard.down('Control')
+      await page.mouse.wheel(dx, dy)
+      if (ctrl) await page.keyboard.up('Control')
+      await page.waitForTimeout(40)
+    },
+    // moves: each finger's [from, to]
+    touch: async (fingers, steps = 12) => {
+      const at = (p) => fingers.map(([a, b], id) => ({ id, x: a[0] + (b[0] - a[0]) * p, y: a[1] + (b[1] - a[1]) * p }))
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+      for (let i = 1; i <= steps; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / steps) })
+        await page.waitForTimeout(16)
+      }
+      return () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    },
+    hits: (sel) => page.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return 'missing'
+      const r = el.getBoundingClientRect()
+      const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return el.contains(at) ? 'hit' : `covered by ${at?.className || at?.tagName}`
+    }, sel),
+  }
+  try {
+    await run(tools)
+    check(tools.name('no page errors'), !h.errors.length, h.errors.slice(0, 2).join(' / '))
+  } finally {
+    await h.close()
+  }
+}
+
+const AFTER = '.amx-pageadd[data-end="after"] button:not(.amx-pageadd-del)'
+const BEFORE = '.amx-pageadd[data-end="before"] button:not(.amx-pageadd-del)'
+
+async function common(t, { atPageWidth }) {
+  const { page, size } = t
+  await t.open([box('a', 40, 60)], {})
+  let [p] = await t.pages()
+  check(t.name(atPageWidth ? 'opens at page width' : 'opens at 100%, whole page width in view'),
+    p.x >= 0 && p.x + p.w <= size.width + 0.5 && (atPageWidth ? p.w > size.width * 0.9 : Math.abs(p.w - A4.w) < 1), `x ${p.x.toFixed(0)} w ${p.w.toFixed(0)} of ${size.width}`)
+  check(t.name('the page head is not under the top bar'), await page.evaluate((y) => {
+    const tops = [...document.querySelectorAll('.App-menu_top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.height && r.top < 200)
+    return tops.every((r) => r.bottom <= y + 1)
+  }, p.y), `page top ${p.y.toFixed(0)}`)
+
+  // Content sits on page 3 while the page count was never set: one click, one page.
+  await t.open([box('a', 40, 60), box('d', 40, 3 * A4.stride + 100)], {})
+  check(t.name('content decides the page count'), (await t.pages()).length === 4)
+  for (let i = 0; i < 12; i++) await t.wheel(0, 900)
+  await t.settle()
+  const hit = await t.hits(AFTER)
+  check(t.name('the add-page button at the end can be reached'), hit === 'hit', hit)
+  await page.click(AFTER)
+  await t.settle(700)
+  let all = await t.pages()
+  check(t.name('one click adds one page'), all.length === 5, `${all.length} pages`)
+  let last = all[all.length - 1]
+  check(t.name('and the new page is on screen'), last.y >= 0 && last.y < size.height * 0.5, `top of new page at ${last.y.toFixed(0)}`)
+  for (let i = 0; i < 14; i++) await t.wheel(0, -900)
+  await t.settle()
+  const hitB = await t.hits(BEFORE)
+  check(t.name('the add-page button at the start can be reached'), hitB === 'hit', hitB)
+  await page.click(BEFORE)
+  await t.settle(700)
+  all = await t.pages()
+  check(t.name('a page added in front is shown'), all[0].page === -1 && all[0].y >= 0 && all[0].y < size.height * 0.5, `page ${all[0].page} top ${all[0].y.toFixed(0)}`)
+
+  // Zoom floor
+  await t.open([box('a', 40, 60)], { pageLast: 3 })
+  for (let i = 0; i < 25; i++) await t.wheel(0, 400, true)
+  await t.settle()
+  p = (await t.pages())[0]
+  check(t.name('zooming out stops at one whole page'), p.w >= Math.min(size.width * 0.9, 0.4 * A4.w) && p.h <= size.height, `page ${p.w.toFixed(0)}×${p.h.toFixed(0)} in ${size.width}×${size.height}`)
+  check(t.name('the page stays centred there'), Math.abs(p.x + p.w / 2 - size.width / 2) < 2, `middle ${(p.x + p.w / 2).toFixed(0)}`)
+
+  // Turning the paper
+  const els = [box('top0', 40, 60), box('foot0', 600, 1070), box('foot1', 40, A4.stride + 1070), box('top3', 40, 3 * A4.stride + 60)]
+  await t.open(els, {})
+  const read = async () => (await t.h.canvasScene()).elements.filter((e) => !e.isDeleted)
+  // Any later write shows the moved content; the panel's chip is the only local way in.
+  await page.evaluate(() => { window.__before = window.__settings })
+  const turn = async (landscape) => {
+    await openPaperPanel(t)
+    await page.locator('.amx-bs-chip', { hasText: landscape ? 'Landscape' : 'Portrait' }).click()
+    await t.settle(500)
+    await page.keyboard.press('Escape')
+    await t.settle(300)
+  }
+  await turn(true)
+  const land = await read()
+  const pageOf = (e, stride) => Math.floor(e.y / stride)
+  check(t.name('after turning, everything is on its own page'), JSON.stringify(land.map((e) => pageOf(e, 794 + 48))) === '[0,0,1,3]' && land.every((e) => e.y - pageOf(e, 842) * 842 + e.height <= 794.01), land.map((e) => `${e.id}:${e.y.toFixed(0)}`).join(' '))
+  check(t.name('and there are still four pages'), (await t.pages()).length === 4, `${(await t.pages()).length}`)
+  await turn(false)
+  const back = await read()
+  check(t.name('turning back restores size and place'), back.every((e, i) => Math.abs(e.x - els[i].x) < 0.01 && Math.abs(e.y - els[i].y) < 0.01 && Math.abs(e.width - els[i].width) < 0.01), back.map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)}`).join(' '))
+  await t.h.setBoard({ landscape: true })
+  await t.settle(400)
+  const remote = await read()
+  check(t.name("another device's change does not move content twice"), remote.every((e, i) => Math.abs(e.y - els[i].y) < 0.01))
+}
+
+async function openPaperPanel(t) {
+  await t.page.locator('.main-menu-trigger').click()
+  await t.page.locator('.amx-bs').waitFor()
+}
+
+async function touchOnly(t) {
+  const { page, size } = t
+  await t.open([box('a', 40, 60)], { pageLast: 2 })
+  await page.locator('.amx-tool[title^="Hand"]').click()
+  await t.settle(150)
+  const mid = [size.width / 2, size.height / 2]
+  const before = (await t.pages())[0]
+  let lift = await t.touch([[[mid[0] - 120, mid[1]], [mid[0] - 25, mid[1]]], [[mid[0] + 120, mid[1]], [mid[0] + 25, mid[1]]]])
+  const held = (await t.pages())[0]
+  await lift()
+  await t.settle(600)
+  const after = (await t.pages())[0]
+  const floor = Math.min(before.w, after.w)
+  check(t.name('a pinch below the floor follows the fingers and comes back'), held.w < floor * 0.8 && after.h <= size.height + 1 && after.w >= Math.min(before.w, size.width * 0.5) * 0.7, `held ${held.w.toFixed(0)} → ${after.w.toFixed(0)} (opened ${before.w.toFixed(0)})`)
+
+  await t.open([box('a', 40, 60)], { pageLast: 2 })
+  await page.locator('.amx-tool[title^="Hand"]').click()
+  for (let i = 0; i < 10; i++) await t.wheel(0, 900)
+  await t.settle()
+  const count = async () => (await t.pages()).length
+  const n = await count()
+  lift = await t.touch([[[mid[0], mid[1] + 60], [mid[0], mid[1] + 20]]])
+  const label = () => page.locator(AFTER).textContent()
+  const short = await label()
+  await lift()
+  await t.settle(500)
+  check(t.name('a short pull past the end says so and springs back'), short === 'Keep pulling to add a page' && (await count()) === n && (await label()) === '+ New page', `“${short}”, ${await count()} pages`)
+  const rest = (await t.pages())[n - 1]
+  lift = await t.touch([[[mid[0], mid[1] + 100], [mid[0], mid[1] - 60]]])
+  const long = await label()
+  await lift()
+  await t.settle(800)
+  const last = (await t.pages())[n]
+  check(t.name('a longer pull adds one page on release and goes there'), long === 'Release to add a page' && (await count()) === n + 1 && last.y >= 0 && last.y < size.height * 0.5, `“${long}”, ${await count()} pages, top ${last?.y.toFixed(0)}, rest ${rest.y.toFixed(0)}`)
+}
+
+async function main() {
+  const jobs = [
+    device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await common(t, { atPageWidth: true }); await touchOnly(t) }),
+    device('tablet', { touch: { width: 820, height: 1180 } }, { width: 820, height: 1180 }, async (t) => { await common(t, { atPageWidth: true }); await touchOnly(t) }),
+    device('desktop', {}, { width: 1280, height: 820 }, async (t) => {
+      await common(t, {})
+      const { page } = t
+      await t.open([box('a', 40, 60)], { pageLast: 1 })
+      for (let i = 0; i < 8; i++) await t.wheel(0, 900)
+      await t.settle()
+      check(t.name('no scroll-back-to-content button on paper'), !(await page.locator('.scroll-back-to-content').isVisible()))
+      const n = (await t.pages()).length
+      for (let i = 0; i < 10; i++) await t.wheel(0, 900)
+      check(t.name('the wheel never adds a page'), (await t.pages()).length === n)
+    }),
+  ]
+  const failed = (await Promise.allSettled(jobs)).filter((r) => r.status === 'rejected')
+  failed.forEach((r) => console.error(r.reason))
+  assert.equal(failed.length, 0)
+  const bad = results.filter((ok) => !ok).length
+  console.log(bad ? `${bad} of ${results.length} failed` : `${results.length} checks passed`)
+  if (bad) process.exitCode = 1
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

@@ -54,15 +54,20 @@ import {
   elementBounds,
   pageRange,
   pageRect,
+  pageSide,
+  pageZooms,
   paperSize,
-  reflowPoint,
+  pullPastEnd,
+  reflowPages,
   PAPER_IDS,
   type BoardSettings,
   type Bounds,
+  type Pads,
+  type PageElement,
 } from './geometry'
 import { reducedMotion } from '@xuan/host'
 import { agentContextMenu } from './agentMenu'
-import { fitAgentWrite, sameCamera, type AgentViewState, type Area } from './agentView'
+import { fitAgentWrite, sameCamera, type AgentViewState, type Area, type Camera } from './agentView'
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
 import { forwardTouch, sceneRead } from './penInput'
 import { keepBoardPlace } from './boardPlace'
@@ -70,6 +75,8 @@ import { cssZoomOf } from './cssZoom'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
+  'excalicanvas.addPagePull': { zh: '再拉一点，加一页', en: 'Keep pulling to add a page' },
+  'excalicanvas.addPageRelease': { zh: '松手加一页', en: 'Release to add a page' },
   'excalicanvas.delBlankPage': { zh: '删掉这张空白页', en: 'Delete this blank page' },
   'excalicanvas.modeFull': { zh: '常规', en: 'Standard' },
   'excalicanvas.modeCompact': { zh: '紧凑', en: 'Compact' },
@@ -116,6 +123,7 @@ const CAP_PROBE: React.CSSProperties = {
 const V_GRAD = 'linear-gradient(90deg, var(--amx-grid-line) 0 1px, transparent 1px)'
 const H_GRAD = 'linear-gradient(180deg, var(--amx-grid-line) 0 1px, transparent 1px)'
 
+const samePaper = (a: BoardSettings, b: BoardSettings): boolean => a.paper === b.paper && a.landscape === b.landscape && a.flow === b.flow
 const clampNum = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -125,6 +133,27 @@ function isTextEntry(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false
   if (t instanceof HTMLInputElement) return !NON_TEXT_INPUT.has(t.type)
   return t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable
+}
+
+/** 「新建页面」和页带两端之间的距离,以及给它留的那条空(画布 CSS px)。 */
+const ADD_GAP = 22
+const ADD_BAND = 44
+/** 手指把页带尾巴往外拖过这么远,松手就加一页。 */
+const PULL_ADD = 90
+/** 回弹 / 滑到新页的时长。 */
+const GLIDE_MS = 240
+
+/** 画布顶上和底下被工具岛、底栏盖住多高(画布 CSS px)。量不到(引擎界面还没画出来)的那一边 = null。 */
+function covered(host: HTMLElement, st: AppState): { top: number | null; bottom: number | null } {
+  const hb = host.getBoundingClientRect()
+  const k = hb.width ? st.width / hb.width : 1
+  const rects = (sel: string): DOMRect[] => [...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
+  const tops = rects('.App-menu_top > *').filter((r) => r.top < hb.top + hb.height / 2)
+  const foots = rects('.layer-ui__wrapper__footer-left, .App-bottom-bar .App-toolbar')
+  return {
+    top: tops.length ? Math.max(0, (Math.max(...tops.map((r) => r.bottom)) - hb.top) * k) : null,
+    bottom: foots.length ? Math.max(0, (hb.bottom - Math.min(...foots.map((r) => r.top))) * k) : null,
+  }
 }
 
 /** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。
@@ -673,7 +702,7 @@ export default function ExcalidrawCanvas({
         if (!el) return
         const l = (r.x + st.scrollX) * z
         const ty = (r.y + st.scrollY) * z
-        const pad = 22
+        const pad = ADD_GAP
         const ax = settings.flow === 'h' ? (after ? l + r.w * z + pad : l - pad) : l + (r.w * z) / 2
         const ay = settings.flow === 'h' ? ty + (r.h * z) / 2 : after ? ty + r.h * z + pad : ty - pad
         el.style.left = `${ax}px`
@@ -706,25 +735,118 @@ export default function ExcalidrawCanvas({
     [settings, range],
   )
 
-  /** 纸张硬边界:算在 board.clampViewport(纯函数,board.test.ts 钉死不动点),这里只负责下发。
+  /** 页带四周的留空(见 Pads)。量 DOM 要强制排版,滚动时每帧都来一次太贵:只在尺寸和界面形态变了时重量。 */
+  const pads = useRef<Pads>({ top: 0, right: 0, bottom: 0, left: 0 })
+  /** 纸张白板的缩小下限。磁贴和嵌入卡要整张适配,不设。 */
+  const minZoom = useRef(0)
+  const measurePads = useCallback(() => {
+    const host = hostRef.current
+    if (!api || !host?.offsetWidth) return
+    const st = api.getAppState()
+    const { top, bottom } = covered(host, st)
+    const band = preview || viewMode ? 0 : ADD_BAND // 只读时没有「新建页面」
+    const side = pageSide(st.width)
+    const [t, b] = [(top ?? 0) + 8, (bottom ?? 0) + 8]
+    pads.current = settings.flow === 'h' ? { top: t, bottom: b, left: Math.max(side, band), right: Math.max(side, band) } : { top: t + band, bottom: b + band, left: side, right: side }
+    minZoom.current = preview || embed ? 0 : pageZooms(settings, st, pads.current)?.page ?? 0
+  }, [api, settings, preview, viewMode, embed])
+
+  /** 正在把画面滑到某处(回弹、滑到新页)。按下或滚轮随时打断。 */
+  const glide = useRef(0)
+  const stopGlide = useCallback(() => {
+    cancelAnimationFrame(glide.current)
+    glide.current = 0
+  }, [])
+  useEffect(() => stopGlide, [stopGlide])
+  const glideTo = useCallback(
+    (to: Camera) => {
+      if (!api) return
+      stopGlide()
+      const put = (c: Camera): void => api.updateScene({
+        appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      })
+      if (reducedMotion()) return put(to)
+      const st = api.getAppState()
+      const from = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
+      let start = 0
+      const step = (now: number): void => {
+        start ||= now
+        const p = Math.min(1, (now - start) / GLIDE_MS)
+        const e = 1 - (1 - p) ** 3
+        glide.current = p < 1 ? requestAnimationFrame(step) : 0
+        put(p < 1 ? { scrollX: from.scrollX + (to.scrollX - from.scrollX) * e, scrollY: from.scrollY + (to.scrollY - from.scrollY) * e, zoom: from.zoom + (to.zoom - from.zoom) * e } : to)
+      }
+      glide.current = requestAnimationFrame(step)
+    },
+    [api, stopGlide],
+  )
+
+  /** 这一次触摸:按下时的缩放。鼠标和笔 = null。手指拖出界不当场顶住,松手再弹回来。 */
+  const finger = useRef<{ zoom: number } | null>(null)
+  /** 还按在屏幕上的手指。不能只看 cursorButton:手指刚按下时引擎还会报一两次「没按着」。 */
+  const touches = useRef(new Set<number>())
+  /** 手指把页带尾巴拖出去了多远(见 PULL_ADD);按钮的字跟着换。 */
+  const pull = useRef(0)
+  const [pullHint, setPullHint] = useState<'pull' | 'release' | null>(null)
+  const canAdd = !preview && !viewMode && !!settings.paper
+
+  /** 加完页滑过去:页数要等宿主存完设置才变,先记着去哪一页。 */
+  const goPage = useRef<number | null>(null)
+  const goTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(goTimer.current), [])
+  const addPage = useCallback((end: 'before' | 'after') => {
+    // 从此刻显示的页数往外加,不从设置里那个数加:内容可能早就占到更后面的页了
+    const page = end === 'after' ? range.max + 1 : range.min - 1
+    goPage.current = page
+    window.clearTimeout(goTimer.current)
+    goTimer.current = window.setTimeout(() => {
+      // 宿主没存成(只读、写盘失败):不再等,把画面放回页带里
+      goPage.current = null
+      if (api) clampRef.current(api.getAppState())
+    }, 3000)
+    onSettings(end === 'after' ? { pageLast: page } : { pageFirst: page })
+  }, [api, range, onSettings])
+
+  /** 纸张硬边界:算在 geometry.clampViewport(纯函数),这里只负责下发。
    *  返回**钳制后**的视口(没越界就原样返回),调用方拿它去排层。
    *  ⚠️ 必须**同步**下发,不许等下一帧:等一帧 = 越界的那一帧真的画出去了,贴着纸边推的时候
-   *     就是一路「推出去→弹回来」的闪烁拖影。同理层也得用钳制后的值排,否则层自己先漂出去。 */
+   *     就是一路「推出去→弹回来」的闪烁拖影。同理层也得用钳制后的值排,否则层自己先漂出去。
+   *     只有手指松开那一下例外:手指拖动时没有顶住,已经在界外了,用动画弹回来。 */
   const clampView = useCallback(
     (view: { scrollX: number; scrollY: number; zoom: AppState['zoom'] }) => {
-      if (!api || clamping.current) return view // 正在下发,别自激
+      if (!api || clamping.current || glide.current || goPage.current !== null) return view // 正在下发或正要滑去新页,别自激
       const st = api.getAppState()
+      const camera = { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value }
+      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds, { pads: pads.current, minZoom: minZoom.current })
       // ⚠️ 按着鼠标时绝不纠偏:excalidraw 是按**当下的** scrollX/zoom 把指针换算成场景坐标的,
       //    半途改视口 = 正在画的那一笔从光标底下滑开(表现就是「光标和实际作用位置偏移」)。
       //    松手后 cursorButton 翻回 up 会再来一次事件,那时补纠。
-      if (st.cursorButton === 'down') return view
-      const camera = { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value }
-      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds)
+      const down = st.cursorButton === 'down' || touches.current.size > 0
+      const touch = finger.current
+      // 捏合不算拖页:缩放变了就不加页
+      pull.current = canAdd && touch && Math.abs(camera.zoom - touch.zoom) < 1e-3 ? (down ? pullPastEnd(settings, camera, next) : pull.current) : 0
+      if (down) {
+        setPullHint(pull.current >= PULL_ADD ? 'release' : pull.current > 8 ? 'pull' : null)
+        return view
+      }
+      const add = pull.current >= PULL_ADD
+      pull.current = 0
+      setPullHint(null)
+      finger.current = null
+      if (add) {
+        addPage('after')
+        return view
+      }
       if (!next) return view
       // The engine commits updateScene later. Only follow corrections to our own camera, never a user's pan.
       const turn = agentView.current
       if (turn?.camera && sameCamera(turn.camera, camera)) {
         agentView.current = { ...turn, camera: next }
+      }
+      if (touch) {
+        glideTo(next)
+        return view
       }
       clamping.current = true
       try {
@@ -737,8 +859,39 @@ export default function ExcalidrawCanvas({
       }
       return { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom } as AppState['zoom'] }
     },
-    [api, settings, bounds],
+    [api, settings, bounds, canAdd, addPage, glideTo],
   )
+  const clampRef = useRef(clampView)
+  clampRef.current = clampView
+  useEffect(() => {
+    if (!api) return
+    const up = (e: PointerEvent): void => {
+      if (!touches.current.delete(e.pointerId) || touches.current.size) return
+      // 引擎处理完这次抬起再收尾:它不一定还会报一次视口
+      requestAnimationFrame(() => { if (!touches.current.size) clampRef.current(api.getAppState()) })
+    }
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+    }
+  }, [api])
+
+  // 新页有了:滑到它的页头
+  useEffect(() => {
+    const page = goPage.current
+    if (page === null || !api || page < range.min || page > range.max) return
+    goPage.current = null
+    window.clearTimeout(goTimer.current)
+    const r = pageRect(settings, page)
+    const st = api.getAppState()
+    if (!r) return
+    const z = st.zoom.value
+    const h = settings.flow === 'h'
+    const to = { scrollX: h ? pads.current.left / z - r.x : st.scrollX, scrollY: h ? st.scrollY : pads.current.top / z - r.y, zoom: z }
+    glideTo(clampViewport(settings, { ...to, width: st.width, height: st.height }, bounds, { pads: pads.current, minZoom: minZoom.current }) ?? to)
+  }, [api, range, settings, bounds, glideTo])
 
   /** 页数由内容自己长出来:内容占到哪,两头各留一张空白页(见 board.pageRange)。 */
   const syncRange = useCallback(
@@ -771,20 +924,22 @@ export default function ExcalidrawCanvas({
         if (els.length) fitInsets(a, host, st, !embed)
         return
       }
+      measurePads()
       const imported = (initialData as ExcalidrawInitialDataState).appState
       const importedZoom = imported?.zoom?.value
       const remembered = initialViewport ?? (importedZoom && Number.isFinite(importedZoom)
         ? { x: imported?.scrollX ?? 0, y: imported?.scrollY ?? 0, z: clampNum(importedZoom, 0.1, 30) } : null)
-      const zoom = remembered?.z ?? 1
-      const v = { scrollX: remembered?.x ?? (page ? (st.width - page.w) / 2 - page.x : b ? st.width / 2 - (minX + maxX) / 2 : 0),
-        scrollY: remembered?.y ?? (page ? -page.y + 48 : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
-      const c = clampViewport(settings, v, b) ?? v
+      // 没有上次的位置:纸张按页宽打开(不放大过 100%),页头露在工具岛下面
+      const zoom = remembered?.z ?? (page ? pageZooms(settings, st, pads.current)?.width : undefined) ?? 1
+      const v = { scrollX: remembered?.x ?? (page ? (st.width / zoom - page.w) / 2 - page.x : b ? st.width / 2 - (minX + maxX) / 2 : 0),
+        scrollY: remembered?.y ?? (page ? (pads.current.top - (viewMode ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
+      const c = clampViewport(settings, v, b, { pads: pads.current, minZoom: minZoom.current }) ?? v
       a.updateScene({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [settings, initialViewport, initialData, preview, embed],
+    [settings, initialViewport, initialData, preview, embed, viewMode, measurePads],
   )
 
   // Desk 磁贴(preview):缩略图永远是整张 —— 磁贴尺寸变了、或者远端改动让内容范围变了,就重新适配一次。
@@ -802,31 +957,40 @@ export default function ExcalidrawCanvas({
     return () => { ro.disconnect(); off() }
   }, [preview, api, tryFit])
 
-  /** 换排布方向 = **搬用户内容**:每个元素跟着它所在的那一页走,页内偏移不变。
-   *  进 undo 栈(IMMEDIATELY),后悔了 ⌘Z 就能回去。首次挂载不跑 —— 只认真正的切换。 */
-  const prevFlow = useRef(settings.flow)
+  /** 换尺寸 / 方向 / 排布 = **搬用户内容**:每个元素跟着它所在的那一页走(见 reflowPages)。进 undo 栈(IMMEDIATELY)。
+   *  只认在这块画布上点的:别的设备改了设置,搬好的内容会随场景同步过来,这里再搬一次就错位了。 */
+  const reflowFrom = useRef<BoardSettings | null>(null)
+  /** 缩过的页:缩到原来的几分之几,以及缩完那一刻页里各元素的版本号。撤销会换掉全部版本号,那时这个比例就不能再用。 */
+  const shrunk = useRef(new Map<number, { k: number; versions: Map<string, number> }>())
+  const changePaper = useCallback((patch: Partial<BoardSettings>) => {
+    if (settings.paper && !samePaper(settings, { ...settings, ...patch })) reflowFrom.current ??= settings
+    onSettings(patch)
+  }, [settings, onSettings])
   useEffect(() => {
-    const from = prevFlow.current
-    const to = settings.flow
-    prevFlow.current = to
-    if (from === to || !api || !settings.paper) return
+    const from = reflowFrom.current
+    if (!from || !api || samePaper(from, settings)) return
+    reflowFrom.current = null
+    if (!settings.paper) return
     const els = api.getSceneElements()
-    if (!els.length) return
-    api.updateScene({
-      elements: els.map((el) => {
-        const p = reflowPoint(settings, from, to, el.x, el.y)
-        return p.x === el.x && p.y === el.y ? el : newElementWith(el, { x: p.x, y: p.y })
-      }),
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    const version = new Map(els.map((el) => [el.id, el.version]))
+    const valid = [...shrunk.current].filter(([, p]) => [...p.versions].some(([id, v]) => version.get(id) === v))
+    const plan = reflowPages(from, settings, els as unknown as PageElement[], new Map(valid.map(([page, p]) => [page, p.k])))
+    if (!plan.moves.size) return
+    const next = els.map((el) => {
+      const move = plan.moves.get(el.id)
+      return move ? newElementWith(el, move as never) : el
     })
+    shrunk.current = new Map([...plan.shrunk].map(([page, k]) => [page, { k, versions: new Map(next.filter((el) => plan.pageOf(el.id) === page).map((el) => [el.id, el.version])) }]))
+    api.updateScene({ elements: next, captureUpdate: CaptureUpdateAction.IMMEDIATELY })
   }, [api, settings])
 
   // 改设置后画布本身没动,onChange/onScrollChange 都不会来 —— 主动重排一次(顺带算一遍页数)。
   useEffect(() => {
     if (!api || !layerHost) return
     syncRange(api.getSceneElements())
+    measurePads()
     layout(clampView(api.getAppState()))
-  }, [api, layerHost, layout, clampView, syncRange])
+  }, [api, layerHost, layout, clampView, syncRange, measurePads, phoneUi, penBox, full, shellKind])
 
   // ⚠️ 端级 UI 缩放(uiZoom 的 body `zoom`)会把 excalidraw 的指针换算整个带偏:它拿
   //    getBoundingClientRect() 的值当 CSS 像素用,而 rect 已经被 zoom 缩放过 →
@@ -867,13 +1031,14 @@ export default function ExcalidrawCanvas({
     if (!el || !api || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
       syncZoom() // 从隐藏变可见的那一下:currentCSSZoom 这才有真值(见上面那条 effect 的长注释)
+      measurePads()
       layout(clampView(api.getAppState()))
       // 引擎自己的 ResizeObserver 未必排在这条前面,等一帧它的 width/height 才是新的
       if (fitState.current === 'pending') requestAnimationFrame(() => tryFit(api))
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [api, layout, clampView, syncZoom, tryFit])
+  }, [api, layout, clampView, syncZoom, tryFit, measurePads])
 
   // 嵌入外壳:宿主宽度交给 CSS(--amx-embed-w),窄卡片里展开的完整工具条折行,「⋯」不会被挤出卡片(board.css 末尾)
   useEffect(() => {
@@ -953,7 +1118,18 @@ export default function ExcalidrawCanvas({
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onFocusCapture={(e) => { boardFocus.current = e.target }}
       onBlurCapture={() => { boardFocus.current = null }}
-      onPointerDownCapture={(e) => { const m = e.pointerType === 'mouse'; if (m !== mouse) setMouse(m) }}
+      data-paper={settings.paper ? '' : undefined}
+      onPointerDownCapture={(e) => {
+        const m = e.pointerType === 'mouse'
+        if (m !== mouse) setMouse(m)
+        stopGlide()
+        if (e.isPrimary) {
+          finger.current = e.pointerType === 'touch' && api ? { zoom: api.getAppState().zoom.value } : null
+          touches.current.clear() // 主触点按下 = 屏幕上没有别的手指,抬起事件丢了的一并清掉
+        }
+        if (e.pointerType === 'touch') touches.current.add(e.pointerId)
+      }}
+      onWheelCapture={stopGlide}
     >
       <Excalidraw
         onExcalidrawAPI={setApi}
@@ -1086,7 +1262,7 @@ export default function ExcalidrawCanvas({
           <MainMenu.Separator />
           <MainMenu.ItemCustom>
               {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
-              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
+              <BoardPanel settings={settings} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
         {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
@@ -1109,7 +1285,7 @@ export default function ExcalidrawCanvas({
               <div className="amx-sheet-engine">
                 <MainMenu.DefaultItems.ChangeCanvasBackground />
               </div>
-              <BoardPanel settings={settings} onSettings={onSettings} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
+              <BoardPanel settings={settings} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
             </Sheet>,
             root,
           )}
@@ -1188,18 +1364,18 @@ export default function ExcalidrawCanvas({
               />
             ))}
             {/* 页带两端的「新建页面」。放在页外那圈余量里 —— 遮罩吃指针事件,所以它必须画在遮罩之后。 */}
-            {!!paperSize(settings) && (
+            {canAdd && (
               <>
                 <div className="amx-pageadd" data-end="before" data-flow={settings.flow} ref={addBeforeRef}>
-                  <button onClick={() => onSettings({ pageFirst: settings.pageFirst - 1 })}>{t('excalicanvas.addPage')}</button>
+                  <button onClick={() => addPage('before')}>{t('excalicanvas.addPage')}</button>
                   {settings.pageFirst < floor.min && (
                     <button className="amx-pageadd-del" title={t('excalicanvas.delBlankPage')} onClick={() => onSettings({ pageFirst: settings.pageFirst + 1 })}>
                       −
                     </button>
                   )}
                 </div>
-                <div className="amx-pageadd" data-end="after" data-flow={settings.flow} ref={addAfterRef}>
-                  <button onClick={() => onSettings({ pageLast: settings.pageLast + 1 })}>{t('excalicanvas.addPage')}</button>
+                <div className="amx-pageadd" data-end="after" data-flow={settings.flow} data-pull={pullHint ?? undefined} ref={addAfterRef}>
+                  <button onClick={() => addPage('after')}>{t(pullHint === 'release' ? 'excalicanvas.addPageRelease' : pullHint ? 'excalicanvas.addPagePull' : 'excalicanvas.addPage')}</button>
                   {settings.pageLast > floor.max && (
                     <button className="amx-pageadd-del" title={t('excalicanvas.delBlankPage')} onClick={() => onSettings({ pageLast: settings.pageLast - 1 })}>
                       −
