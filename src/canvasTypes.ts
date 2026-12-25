@@ -42,8 +42,45 @@ export interface CanvasProps {
    *  (Genesis:usePhoneForm()),转成横屏 / 抽屉形态时撤掉,画布当场退回自己的汉堡钮。老画布不认这个值:手机上照旧自带汉堡钮。
    *  'page' 只在手机档生效:平板(宿主可能也当它是手机形态,比如竖屏)不注册句柄、汉堡钮照旧,宿主拿不到句柄就不列行。 */
   shellMode?: 'head' | 'page'
+  /** One page of a notebook; hosts check the renderer's `pages?.version === 1` first. The canvas shows that page alone.
+   *  Pages turn by one-finger or hand-tool panning past the side the page already rested against, by the wheel past the
+   *  top or bottom, by Page Up / Page Down, by the left and right arrows when nothing is selected, and by the page pill.
+   *  Two fingers never turn a page, and nothing turns while a stroke is being drawn or an element is dragged.
+   *
+   *  A canvas is bound to one page file. It keeps its scene for life, so give every page file its own React `key`:
+   *  reusing a canvas for another page would write the old page into the new file. */
+  book?: BookProps
   /** 浮条「⋯」:请宿主在右栏开完整属性。没给 = 浮条「⋯」改成在画布左侧露出引擎属性面板(开关)。 */
   onRequestProps?: () => void
+}
+
+/** A neighbouring page as it shows while it slides in. */
+export interface BookFace {
+  settings: BoardSettings
+  /** URL of the page's picture without its ruled lines (pages.image); absent = the paper alone. */
+  image?: string
+}
+
+/** Where the arriving page is on screen: hand it to the next canvas as initialViewport. */
+export interface BookView { x: number; y: number; z: number; fit: 1 }
+
+export interface BookProps {
+  /** 0-based position of this page. */
+  index: number
+  count: number
+  prev?: BookFace | null
+  next?: BookFace | null
+  /** The neighbour has slid into place, and this canvas takes no more input. Mount that page's canvas above this one with
+   *  `view` as its initialViewport, and unmount this one once the new one calls onReady. This canvas slides back when the
+   *  callback resolves false, throws, or has not led to an unmount after 8 seconds. */
+  onTurn: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
+  /** The same for a page added after the last one, on this page's paper. Called by the pill, and by pulling the last page
+   *  sideways once it has something on it; never by the wheel or a key. */
+  onAdd: (view: BookView) => boolean | void | Promise<boolean | void>
+  /** The page count in the pill was tapped. Absent = plain text. */
+  onOverview?: () => void
+  /** The first frame with content is on screen. */
+  onReady?: () => void
 }
 
 /** 画布交给宿主外壳的句柄(registerShell 的参数)。 */

@@ -60,7 +60,10 @@ import {
   paperSize,
   pullPastEnd,
   reflowPages,
+  paperKind,
   PAPER_IDS,
+  PAPER_KINDS,
+  PAPERS,
   type BoardSettings,
   type Bounds,
   type Pads,
@@ -73,6 +76,9 @@ import { createSceneEmitter, elementsSignature } from './sceneEmit'
 import { forwardTouch, sceneRead } from './penInput'
 import { keepBoardPlace } from './boardPlace'
 import { cssZoomOf } from './cssZoom'
+import { bookView } from './book'
+import { useBook, type BookHandle } from './useBook'
+import { MIN_VISIBLE_PX, paperInk, type PaperInk } from './paperInk'
 
 registerMessages({
   'excalicanvas.addPage': { zh: '＋ 新建页面', en: '+ New page' },
@@ -88,6 +94,12 @@ registerMessages({
   'excalicanvas.flow': { zh: '页面排布', en: 'Page layout' },
   'excalicanvas.flowV': { zh: '上下', en: 'Top to bottom' },
   'excalicanvas.flowH': { zh: '左右', en: 'Left to right' },
+  'xuanbook.paper': { zh: '纸样', en: 'Paper style' },
+  'xuanbook.lined': { zh: '横线', en: 'Lined' },
+  'xuanbook.grid': { zh: '方格', en: 'Grid' },
+  'xuanbook.dots': { zh: '点阵', en: 'Dotted' },
+  'xuanbook.cornell': { zh: '康奈尔', en: 'Cornell' },
+  'xuanbook.blank': { zh: '空白', en: 'Blank' },
   'excalicanvas.uiMode': { zh: '属性面板', en: 'Properties panel' },
   'excalicanvas.allBoards': { zh: '所有白板', en: 'All boards' },
   'excalicanvas.toolbar': { zh: '工具栏', en: 'Toolbar' },
@@ -112,8 +124,6 @@ const MENU_ICONS: Partial<Record<MenuId, BoardMenuItem['icon']>> = {
 const HINT_KEY = 'amx.boardHintSeen'
 let hintShown = false
 
-/** 线距小于这个屏幕像素就不画:再密就是一片糊(excalidraw 自带网格同款下限)。 */
-const MIN_VISIBLE_PX = 4
 /** Android 宽屏:标题胶囊被封顶到比这还窄(dp,左钮 + 三四个字)就不封了,菜单钮与工具岛整排退到胶囊下面。 */
 const CAP_FLOOR = 120
 /** 胶囊宽度探针(见 fit):--nc-capl-w / --nc-capr-w 由 mobile/src/nativeChrome.ts 写在 [data-nc-caps] 上,别处为 0。 */
@@ -121,8 +131,6 @@ const CAP_PROBE: React.CSSProperties = {
   position: 'absolute', top: 0, left: 0, visibility: 'hidden', pointerEvents: 'none',
   width: 'calc(var(--nc-capl-w, 0) * 1px)', height: 'calc(var(--nc-capr-w, 0) * 1px)',
 }
-const V_GRAD = 'linear-gradient(90deg, var(--amx-grid-line) 0 1px, transparent 1px)'
-const H_GRAD = 'linear-gradient(180deg, var(--amx-grid-line) 0 1px, transparent 1px)'
 
 /** 换了就要搬内容的那几项设置。 */
 const PAPER_KEYS = ['paper', 'landscape', 'flow'] as const
@@ -133,6 +141,16 @@ interface Spot { x: number; y: number; w: number }
 const spotOf = (e: { x: number; y: number; width: number }): Spot => ({ x: e.x, y: e.y, w: e.width })
 const sameSpot = (a: Spot, b: Spot): boolean => a.x === b.x && a.y === b.y && a.w === b.w
 const clampNum = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)
+/** 把纸样铺到一层上。 */
+function putInk(el: HTMLElement, ink: PaperInk, s: BoardSettings): void {
+  el.style.backgroundImage = ink.image
+  el.style.backgroundSize = ink.size
+  el.style.backgroundPosition = ink.position
+  el.style.backgroundRepeat = ink.repeat
+  // 淡化网格 = 直接调这层的 opacity(混合前先按 alpha 衰减,正好就是「线变淡」)。
+  // 自身 opacity 不影响 mix-blend-mode —— 被禁的是拿**父容器**造层叠上下文。
+  el.style.opacity = s.gridOpacity >= 100 ? '' : String(s.gridOpacity / 100)
+}
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
 /** Esc 来自正在打字的地方(文字编辑框、数字框、可编辑区)= 结束编辑,不是退全屏。复选框 / 滑杆这类 input 不算。 */
@@ -157,11 +175,24 @@ function covered(host: HTMLElement, st: AppState): { top: number | null; bottom:
   const k = hb.width ? st.width / hb.width : 1
   const rects = (sel: string): DOMRect[] => [...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
   const tops = rects('.App-menu_top > *').filter((r) => r.top < hb.top + hb.height / 2)
-  const foots = rects('.layer-ui__wrapper__footer-left, .App-bottom-bar .App-toolbar')
+  const foots = rects('.layer-ui__wrapper__footer-left, .App-bottom-bar .App-toolbar, .amx-pagepill')
   return {
     top: tops.length ? Math.max(0, (Math.max(...tops.map((r) => r.bottom)) - hb.top) * k) : null,
     bottom: foots.length ? Math.max(0, (hb.bottom - Math.min(...foots.map((r) => r.top))) * k) : null,
   }
+}
+
+/** 页码岛:手机上在工具岛上面居中;触屏上底下中间有空就居中(右下角是写字时手掌搁的地方);别处在右下角。 */
+function placePill(host: HTMLElement): void {
+  const pill = host.querySelector<HTMLElement>('.amx-pagepill')
+  if (!pill) return
+  const hb = host.getBoundingClientRect()
+  const right = (sel: string): number => Math.max(0, ...[...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height).map((r) => r.right))
+  const room = hb.left + hb.width / 2 - pill.offsetWidth / 2 - 12
+  const mid = host.hasAttribute('data-touch-hint') || window.matchMedia('(pointer: coarse)').matches
+  pill.toggleAttribute('data-mid', mid && right('.undo-redo-buttons, .amx-viewisle') < room)
+  const bar = host.querySelector('.App-bottom-bar .App-toolbar')?.getBoundingClientRect()
+  if (bar?.height) pill.style.setProperty('--amx-foot', `${hb.bottom - bar.top}px`)
 }
 
 /** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。
@@ -295,7 +326,7 @@ export default function ExcalidrawCanvas({
   onViewportChange,
   theme,
   langCode,
-  settings,
+  settings: given,
   onSettings,
   onSceneChange,
   onSendToAgent,
@@ -306,8 +337,13 @@ export default function ExcalidrawCanvas({
   registerShell,
   shellMode,
   onRequestProps,
+  book,
 }: CanvasProps): React.JSX.Element {
   const { t } = useI18n()
+  const paged = !!book
+  const bookRef = useRef(book)
+  bookRef.current = book
+  const settings = useMemo(() => (paged ? bookView(given) : given), [paged, given])
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
   const [initializedApi, setInitializedApi] = useState<ExcalidrawImperativeAPI | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -609,13 +645,13 @@ export default function ExcalidrawCanvas({
       asked.current = null
       if (!next) return
       // onScrollChange can run before onChange publishes the new page range.
-      pendingPaperBounds.current = settings.paper ? elementBounds(after) : null
+      pendingPaperBounds.current = settings.paper && !paged ? elementBounds(after) : null
       api.updateScene({
         appState: { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [api, preview, viewMode, embed, settings.paper],
+    [api, preview, viewMode, embed, paged, settings.paper],
   )
 
   useEffect(() => {
@@ -666,41 +702,25 @@ export default function ExcalidrawCanvas({
     }
   }, [api])
 
+  /** 笔记本的翻页(useBook);不是笔记本 = null。 */
+  const bookHandle = useRef<BookHandle | null>(null)
   const layout = useCallback(
     (st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => {
       const matte = matteRef.current
       const grids = gridRefs.current.filter((g): g is HTMLDivElement => !!g)
       if (!matte || !grids.length) return
+      bookHandle.current?.place(st)
       const z = st.zoom.value
       const paper = paperSize(settings)
       const vStep = settings.gridV * z
       const hStep = settings.gridH * z
 
       // 网格铺法:有纸张时每层就是一整页 → 页内从 0 起铺;无限画布时整屏铺、按滚动取模。
-      const bg: string[] = []
-      const bs: string[] = []
-      const bp: string[] = []
-      const ox = paper || vStep < MIN_VISIBLE_PX ? 0 : mod(st.scrollX * z, vStep)
-      const oy = paper || hStep < MIN_VISIBLE_PX ? 0 : mod(st.scrollY * z, hStep)
-      if (vStep >= MIN_VISIBLE_PX) {
-        bg.push(V_GRAD)
-        bs.push(`${vStep}px 100%`)
-        bp.push(`${ox}px 0px`)
-      }
-      if (hStep >= MIN_VISIBLE_PX) {
-        bg.push(H_GRAD)
-        bs.push(`100% ${hStep}px`)
-        bp.push(`0px ${oy}px`)
-      }
+      const ink = paperInk(settings, z, paper || vStep < MIN_VISIBLE_PX ? 0 : mod(st.scrollX * z, vStep), paper || hStep < MIN_VISIBLE_PX ? 0 : mod(st.scrollY * z, hStep))
       for (const g of grids) {
-        g.style.backgroundImage = bg.join(', ')
-        g.style.backgroundSize = bs.join(', ')
-        g.style.backgroundPosition = bp.join(', ')
-        // 淡化网格 = 直接调这层的 opacity(混合前先按 alpha 衰减,正好就是「线变淡」)。
-        // 自身 opacity 不影响 mix-blend-mode —— 被禁的是拿**父容器**造层叠上下文。
-        g.style.opacity = settings.gridOpacity >= 100 ? '' : String(settings.gridOpacity / 100)
+        putInk(g, ink, settings)
         // 没网格但有纸张时也要留着:那圈 1px box-shadow 就是纸边。
-        g.style.display = bg.length || paper ? '' : 'none'
+        g.style.display = ink.image || paper ? '' : 'none'
       }
 
       if (!paper) {
@@ -755,12 +775,13 @@ export default function ExcalidrawCanvas({
     if (!api || !host?.offsetWidth) return
     const st = api.getAppState()
     const { top, bottom } = covered(host, st)
-    const band = preview || viewMode ? 0 : ADD_BAND // 只读时没有「新建页面」
+    const band = preview || viewMode || paged ? 0 : ADD_BAND // 只读和笔记本里没有「新建页面」
     const side = pageSide(st.width)
     const [t, b] = [(top ?? 0) + 8, (bottom ?? 0) + 8]
+    if (paged) placePill(host)
     pads.current = settings.flow === 'h' ? { top: t, bottom: b, left: Math.max(side, band), right: Math.max(side, band) } : { top: t + band, bottom: b + band, left: side, right: side }
     minZoom.current = preview || embed ? 0 : pageZooms(settings, st, pads.current)?.page ?? 0
-  }, [api, settings, preview, viewMode, embed])
+  }, [api, settings, preview, viewMode, embed, paged])
 
   /** 正在把画面滑到某处(回弹、滑到新页)。按下或滚轮随时打断。 */
   const glide = useRef(0)
@@ -770,23 +791,29 @@ export default function ExcalidrawCanvas({
   }, [])
   useEffect(() => stopGlide, [stopGlide])
   const glideTo = useCallback(
-    (to: Camera) => {
+    (to: Camera, { ms = GLIDE_MS, done }: { ms?: number; done?: () => void } = {}) => {
       if (!api) return
       stopGlide()
       const put = (c: Camera): void => api.updateScene({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
-      if (reducedMotion()) return put(to)
+      if (reducedMotion()) {
+        put(to)
+        // 引擎下一拍才换上这份画面
+        if (done) glide.current = requestAnimationFrame(() => { glide.current = 0; done() })
+        return
+      }
       const st = api.getAppState()
       const from = { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }
       let start = 0
       const step = (now: number): void => {
         start ||= now
-        const p = Math.min(1, (now - start) / GLIDE_MS)
+        const p = Math.min(1, (now - start) / ms)
         const e = 1 - (1 - p) ** 3
         glide.current = p < 1 ? requestAnimationFrame(step) : 0
         put(p < 1 ? { scrollX: from.scrollX + (to.scrollX - from.scrollX) * e, scrollY: from.scrollY + (to.scrollY - from.scrollY) * e, zoom: from.zoom + (to.zoom - from.zoom) * e } : to)
+        if (p >= 1) done?.()
       }
       glide.current = requestAnimationFrame(step)
     },
@@ -800,7 +827,7 @@ export default function ExcalidrawCanvas({
   /** 手指把页带尾巴拖出去了多远(见 PULL_ADD);按钮的字跟着换。 */
   const pull = useRef(0)
   const [pullHint, setPullHint] = useState<'pull' | 'release' | null>(null)
-  const canAdd = !preview && !viewMode && !!settings.paper
+  const canAdd = !preview && !viewMode && !paged && !!settings.paper
   /** 能不能拖过末尾来加页。末页还空着就不加:连着快划到底时,每划一下都会多出一张空白页。 */
   const canPull = canAdd && floor.max >= range.max
 
@@ -810,6 +837,7 @@ export default function ExcalidrawCanvas({
   useEffect(() => () => window.clearTimeout(goTimer.current), [])
   /** 用户自己动了画面:不再滑,也不再等着去新页。 */
   const takeOver = useCallback(() => {
+    if (bookHandle.current?.busy()) return
     stopGlide()
     window.clearTimeout(goTimer.current)
     goPage.current = null
@@ -835,6 +863,18 @@ export default function ExcalidrawCanvas({
   const clampView = useCallback(
     (view: { scrollX: number; scrollY: number; zoom: AppState['zoom'] }) => {
       if (!api || clamping.current || glide.current || goPage.current !== null) return view // 正在下发或正要滑去新页,别自激
+      const held = bookHandle.current?.hold(view)
+      if (held) {
+        if (held.zoom !== view.zoom.value || Math.abs(held.scrollX - view.scrollX) + Math.abs(held.scrollY - view.scrollY) > 1e-3) {
+          clamping.current = true
+          try {
+            api.updateScene({ appState: { scrollX: held.scrollX, scrollY: held.scrollY }, captureUpdate: CaptureUpdateAction.NEVER })
+          } finally {
+            clamping.current = false
+          }
+        }
+        return { scrollX: held.scrollX, scrollY: held.scrollY, zoom: view.zoom }
+      }
       const st = api.getAppState()
       const camera = { scrollX: view.scrollX, scrollY: view.scrollY, zoom: view.zoom.value }
       // 跟着 Agent 画的画面要装得下它这一轮画的所有页,不设缩小下限;用户自己一动就恢复
@@ -884,6 +924,12 @@ export default function ExcalidrawCanvas({
     },
     [api, settings, bounds, canPull, addPage, glideTo],
   )
+  const selectionFree = useCallback((): boolean => {
+    const st = api?.getAppState()
+    return !!st && !Object.keys(st.selectedElementIds).length && !st.editingTextElement && !st.newElement && !st.openPopup && !st.openMenu
+  }, [api])
+  const { handle: bookParts, faces, pill } = useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping: isTextEntry })
+  bookHandle.current = paged ? bookParts : null
   const clampRef = useRef(clampView)
   clampRef.current = clampView
   useEffect(() => {
@@ -921,12 +967,13 @@ export default function ExcalidrawCanvas({
   /** 页数由内容自己长出来:内容占到哪,两头各留一张空白页(见 board.pageRange)。 */
   const syncRange = useCallback(
     (els: readonly { x: number; y: number; width?: number; height?: number; isDeleted?: boolean }[]) => {
+      if (paged) return // 笔记本里一个文件就是一页,画到页外也不会长出第二页
       const b = elementBounds(els)
       setBounds((cur) =>
         cur && b && cur.minX === b.minX && cur.minY === b.minY && cur.maxX === b.maxX && cur.maxY === b.maxY ? cur : b,
       )
     },
-    [],
+    [paged],
   )
 
   /** Restore only after content and real host dimensions are ready. A Space switch remounts this
@@ -940,11 +987,12 @@ export default function ExcalidrawCanvas({
       const st = a.getAppState()
       fitState.current = 'done'
       const els = a.getSceneElements()
-      const b = elementBounds(els)
+      const b = paged ? null : elementBounds(els)
       const [minX, minY, maxX, maxY] = getCommonBounds(els)
       const page = pageRect(settings, pageRange(settings, b).min)
       // Desk 磁贴要整张(纸张模式也不止第一页),按全部内容适配。
       // 嵌入外壳挂载那一刻同样适配一次(从预览卡切过来画面不跳);之后不像 preview 那样反复重适配(下面那条 effect 只认 preview)。
+      if (paged) requestAnimationFrame(() => requestAnimationFrame(() => { if (alive.current) bookRef.current?.onReady?.() }))
       if (preview || embed) {
         if (els.length) fitInsets(a, host, st, !embed)
         return
@@ -960,14 +1008,14 @@ export default function ExcalidrawCanvas({
       const stale = !!remembered && page && wide < 1 && remembered.z === 1 && !(initialViewport?.fit)
       const zoom = stale ? wide : remembered?.z ?? wide
       const v = { scrollX: remembered?.x ?? (page ? (st.width / zoom - page.w) / 2 - page.x : b ? st.width / 2 - (minX + maxX) / 2 : 0),
-        scrollY: stale ? remembered.y + (st.height / zoom - st.height) / 2 : remembered?.y ?? (page ? (pads.current.top - (viewMode ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
+        scrollY: stale ? remembered.y + (st.height / zoom - st.height) / 2 : remembered?.y ?? (page ? (pads.current.top - (viewMode || paged ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
       const c = clampViewport(settings, v, b, { pads: pads.current, minZoom: minZoom.current }) ?? v
       a.updateScene({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [settings, initialViewport, initialData, preview, embed, viewMode, measurePads],
+    [settings, initialViewport, initialData, preview, embed, viewMode, paged, measurePads],
   )
 
   // Desk 磁贴(preview):缩略图永远是整张 —— 磁贴尺寸变了、或者远端改动让内容范围变了,就重新适配一次。
@@ -1062,7 +1110,7 @@ export default function ExcalidrawCanvas({
     syncRange(api.getSceneElements())
     measurePads()
     layout(clampView(api.getAppState()))
-  }, [api, layerHost, layout, clampView, syncRange, measurePads, phoneUi, penBox, full, shellKind])
+  }, [api, layerHost, layout, clampView, syncRange, measurePads, phoneUi, penBox, full, shellKind, root, book?.index, book?.count])
 
   // ⚠️ 端级 UI 缩放(uiZoom 的 body `zoom`)会把 excalidraw 的指针换算整个带偏:它拿
   //    getBoundingClientRect() 的值当 CSS 像素用,而 rect 已经被 zoom 缩放过 →
@@ -1142,7 +1190,7 @@ export default function ExcalidrawCanvas({
       // 页面外壳(手机单列壳):顶上没有汉堡钮这一排要挪,胶囊也不归这里封顶 —— 宿主那边登记着页面「⋯」的行,
       // 两边同一个 where 后登记的赢、不合并,这里再登记 capLeftMax 会把那批行盖掉
       if (pageShell.current) { setCapMax(0); return }
-      const top = el.closest(".mb-shell[data-native-chrome][data-wide] .mb-main > .mb-view[data-view='amadeus-drawing']") && el.querySelector<HTMLElement>('.App-menu_top')
+      const top = el.closest(".mb-shell[data-native-chrome][data-wide] .mb-main > .mb-view:is([data-view='amadeus-drawing'], [data-view='amadeus-notebook'])") && el.querySelector<HTMLElement>('.App-menu_top')
       const island = top && top.querySelector<HTMLElement>(':scope > .shapes-section')
       // 菜单钮可能被外壳藏了(display:none,宽 0):当它不存在,只排工具岛
       const menu = top && top.querySelector<HTMLElement>('.main-menu-trigger')
@@ -1195,6 +1243,7 @@ export default function ExcalidrawCanvas({
         const m = e.pointerType === 'mouse'
         if (m !== mouse) setMouse(m)
         takeOver()
+        if (e.pointerType !== 'pen') bookHandle.current?.press(e, !e.isPrimary)
         if (e.isPrimary) {
           const st = e.pointerType === 'touch' ? api?.getAppState() : null
           const at = st && { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }
@@ -1339,7 +1388,7 @@ export default function ExcalidrawCanvas({
           <MainMenu.Separator />
           <MainMenu.ItemCustom>
               {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
-              <BoardPanel settings={settings} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
+              <BoardPanel settings={settings} book={paged} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
           </MainMenu.ItemCustom>
         </MainMenu>
         {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
@@ -1362,7 +1411,7 @@ export default function ExcalidrawCanvas({
               <div className="amx-sheet-engine">
                 <MainMenu.DefaultItems.ChangeCanvasBackground />
               </div>
-              <BoardPanel settings={settings} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
+              <BoardPanel settings={settings} book={paged} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={false} showReset={false} />
             </Sheet>,
             root,
           )}
@@ -1382,6 +1431,7 @@ export default function ExcalidrawCanvas({
       {/* 两颗胶囊的宽(宽 = 左、高 = 右)量成一个看不见的盒子,给下面 fit 的 ResizeObserver 盯:胶囊一变就重算(Codex 评审 P2) */}
       <i ref={capProbeRef} aria-hidden style={CAP_PROBE} />
       {/* 挂进引擎的 .excalidraw 根:胶囊的底色 / 外圈 / 投影都是引擎 token,只在那棵子树里有值 */}
+      {pill}
       {full && fullHint && root &&
         createPortal(
           <button type="button" className="amx-fullhint" style={{ left: fullHint.x, top: fullHint.y }} onClick={toggleFull} onAnimationEnd={() => setFullHint(null)}>
@@ -1440,6 +1490,7 @@ export default function ExcalidrawCanvas({
                 }}
               />
             ))}
+            {faces}
             {/* 页带两端的「新建页面」。放在页外那圈余量里 —— 遮罩吃指针事件,所以它必须画在遮罩之后。 */}
             {canAdd && (
               <>
@@ -1506,8 +1557,11 @@ function BoardPanel({
   onUiMode,
   showUiMode,
   showReset = true,
+  book = false,
 }: {
   settings: BoardSettings
+  /** 笔记本里的一页:不出「无限」和页面排布,多一排纸样。 */
+  book?: boolean
   onSettings: (patch: Partial<BoardSettings>) => void
   uiMode: BoardUiMode
   onUiMode: (v: BoardUiMode) => void
@@ -1521,9 +1575,11 @@ function BoardPanel({
     <div className="amx-bs">
       <div className="amx-bs-h">{t('excalicanvas.paper')}</div>
       <div className="amx-bs-row">
-        <button className="amx-bs-chip" data-on={!settings.paper || undefined} onClick={() => patch({ paper: null })}>
-          {t('excalicanvas.paperNone')}
-        </button>
+        {!book && (
+          <button className="amx-bs-chip" data-on={!settings.paper || undefined} onClick={() => patch({ paper: null })}>
+            {t('excalicanvas.paperNone')}
+          </button>
+        )}
         {PAPER_IDS.map((p) => (
           <button key={p} className="amx-bs-chip" data-on={settings.paper === p || undefined} onClick={() => patch({ paper: p })}>
             {p}
@@ -1540,15 +1596,27 @@ function BoardPanel({
               {t('excalicanvas.landscape')}
             </button>
           </div>
-          <div className="amx-bs-h">{t('excalicanvas.flow')}</div>
-          <div className="amx-bs-row">
+          {book && (
+            <>
+              <div className="amx-bs-h">{t('xuanbook.paper')}</div>
+              <div className="amx-bs-row">
+                {PAPER_KINDS.map((k) => (
+                  <button key={k} className="amx-bs-chip" data-on={paperKind(settings) === k || undefined} onClick={() => patch(PAPERS[k])}>
+                    {t(`xuanbook.${k}`)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {!book && <div className="amx-bs-h">{t('excalicanvas.flow')}</div>}
+          {!book && <div className="amx-bs-row">
             <button className="amx-bs-chip" data-on={settings.flow === 'v' || undefined} onClick={() => patch({ flow: 'v' })}>
               {t('excalicanvas.flowV')}
             </button>
             <button className="amx-bs-chip" data-on={settings.flow === 'h' || undefined} onClick={() => patch({ flow: 'h' })}>
               {t('excalicanvas.flowH')}
             </button>
-          </div>
+          </div>}
         </>
       )}
       {/* 网格的设置 2026-10-17 搬去了底部视图岛的网格浮层(方案 A),这里只剩纸张与面板形态 */}

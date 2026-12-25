@@ -17,6 +17,8 @@
  *                                        (refs collected in window.__sentToAgent). opts.paper selects a paper size;
  *                                        opts.settings sets any board setting. Later patches are applied like a host does.
  *   await page.setBoard(patch)         → change settings from outside, the way another device's change arrives
+ *   await page.mountBook(pages, opts)  → a notebook: pages = scenes; one canvas per page, handed over the way a host does.
+ *                                        window.__book = { pages: [{ scene, settings }], at, layers }.
  *   await page.applyRemote(scene, opts)→ calls the canvas applier (opts = { agentTurn } for agent writes)
  *   await page.canvasScene()           → the canvas's current scene (parsed serializeAsJSON)
  *   await page.canvasCamera(pannedFrom)→ settled { x, y, z } from onViewportChange. Optional previous camera
@@ -165,6 +167,53 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
         draw()
       }), scene, opts)
       await page.waitForFunction(() => !!document.querySelector('.excalidraw canvas'))
+    },
+    async mountBook(scenes, opts = {}) {
+      await call(async ([scenes, o]) => {
+        const H = window.__xuanHostShim
+        const { useState, useRef, createElement: h } = H.React
+        if (window.__canvasRoot) window.__canvasRoot.unmount()
+        const base = { gridH: 32, gridV: 0, paper: 'A4', landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0, pattern: null, ...o.settings }
+        const book = window.__book = { pages: scenes.map((scene, i) => ({ id: 'p' + i, scene, settings: { ...base, ...(o.papers && o.papers[i]) } })), at: o.at ?? 0, layers: [], saves: [], overview: 0, images: {} }
+        const image = async (p) => { const b = await window.__xuan.pages.image(p.scene, p.settings, { width: 794 }); return b && URL.createObjectURL(b) }
+        for (const p of book.pages) p.image = await image(p)
+        const App = () => {
+          const [layers, setLayers] = useState([{ id: book.pages[book.at].id, view: null, ready: true }])
+          const [, tick] = useState(0)
+          book.layers = layers
+          book.tick = () => tick(n => n + 1)
+          const go = (from, to, view) => {
+            if (o.throws) throw new Error('no such page')
+            if (o.refuse) return false
+            book.at = to
+            setLayers(l => [...l.filter(x => x.id === from), { id: book.pages[to].id, view, ready: false }])
+          }
+          return layers.map((l) => {
+            const i = book.pages.findIndex(p => p.id === l.id)
+            const p = book.pages[i]
+            const face = (q) => q ? { settings: q.settings, image: q.image } : null
+            const old = l.id !== book.pages[book.at].id
+            return h('div', { key: l.id, className: 'layer', 'data-id': l.id, style: { position: 'absolute', inset: 0, opacity: l.ready ? 1 : 0, zIndex: old ? 0 : 1, pointerEvents: old ? 'none' : 'auto' } },
+              h(window.__xuan.Canvas, {
+                initialData: p.scene, theme: o.theme || 'light', langCode: 'en', settings: p.settings, initialTools: book.tools, initialViewport: l.view,
+                onSettings({ tools, ...patch }) { if (tools) book.tools = { ...book.tools, ...tools }; if (Object.keys(patch).length) { p.settings = { ...p.settings, ...patch }; book.tick() } },
+                onViewportChange(v) { if (!old) window.__canvasCamera = v },
+                onSceneChange(read) { const s = JSON.parse(read()); p.scene = s; book.saves.push([p.id, s.elements.map(e => e.id)]) },
+                registerApplier: () => () => {},
+                book: {
+                  index: i, count: book.pages.length, prev: face(book.pages[i - 1]), next: face(book.pages[i + 1]),
+                  onTurn: (d, view) => go(l.id, i + d, view),
+                  onAdd: (view) => { if (o.refuse) return false; book.pages.push({ id: 'p' + book.pages.length, scene: { type: 'excalidraw', version: 2, elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} }, settings: { ...p.settings } }); return go(l.id, book.pages.length - 1, view) },
+                  onOverview: () => { book.overview++ },
+                  onReady: () => { setLayers(ls => ls.at(-1).id === l.id ? [{ ...ls.at(-1), ready: true }] : ls) },
+                },
+              }))
+          })
+        }
+        const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
+        root.render(h(App))
+      }, scenes, opts)
+      await page.waitForFunction(() => !!document.querySelector('.amx-pagepill'))
     },
     setBoard: (patch) => call(([p]) => window.__setBoard(p), patch),
     applyRemote: (scene, opts) => call(([s, o]) => window.__applier(s, o || undefined), scene, opts ?? null),

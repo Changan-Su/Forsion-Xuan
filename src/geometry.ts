@@ -9,6 +9,22 @@ const PAPER_MM: Record<PaperId, readonly [number, number]> = {
 }
 export const PAPER_IDS = Object.keys(PAPER_MM) as PaperId[]
 
+/** 自定义纸的宽高,场景像素:`820x1140`。笔记本的「跟屏幕」用它;不认识它的版本当无限画布打开。 */
+export type CustomPaper = `${number}x${number}`
+export type Paper = PaperId | CustomPaper
+/** 边长放得下一屏,又不至于大到一页写不完。 */
+const CUSTOM_MIN = 200
+const CUSTOM_MAX = 4000
+const customSize = (paper: string): readonly [number, number] | null => {
+  const m = /^(\d{2,5})x(\d{2,5})$/.exec(paper)
+  const [w, h] = m ? [Number(m[1]), Number(m[2])] : [0, 0]
+  return Math.min(w, h) >= CUSTOM_MIN && Math.max(w, h) <= CUSTOM_MAX ? [w, h] : null
+}
+export const isPaper = (v: unknown): v is Paper => typeof v === 'string' && (Object.hasOwn(PAPER_MM, v) || !!customSize(v))
+
+/** 纸上印什么。没有 = 按 gridH / gridV 画线(横线、方格、空白)。 */
+export type PaperPattern = 'dots' | 'cornell'
+
 /** 多页的排布方向:'v' = 上下(缺省),'h' = 左右。 */
 export type PaperFlow = 'v' | 'h'
 
@@ -22,7 +38,10 @@ export interface BoardSettings {
   /** 竖线间距;0 = 不画竖线。 */
   gridV: number
   /** null = 无限画布(既有白板的缺省,不写任何键)。 */
-  paper: PaperId | null
+  paper: Paper | null
+  /** 'dots' = 横竖线的交点画点;'cornell' = 横线加线索栏和总结栏。同时要有 gridH(点阵还要 gridV),
+   *  不认识这个键的版本据此画成方格或横线。 */
+  pattern?: PaperPattern | null
   landscape: boolean
   flow: PaperFlow
   /** 网格线不透明度,10–100(百分比)。缺省 100 = 线色本身的浓度。 */
@@ -55,10 +74,11 @@ export const MAX_STEP = 400
 
 /** 纸张的场景像素尺寸(96dpi:mm / 25.4 * 96);无限画布 → null。 */
 export function paperSize(s: BoardSettings): { w: number; h: number } | null {
-  const mm = s.paper ? PAPER_MM[s.paper] : null
-  if (!mm) return null
-  const w = Math.round((mm[0] / 25.4) * 96)
-  const h = Math.round((mm[1] / 25.4) * 96)
+  if (!s.paper) return null
+  const mm = Object.hasOwn(PAPER_MM, s.paper) ? PAPER_MM[s.paper as PaperId] : null
+  const px = mm ? [Math.round((mm[0] / 25.4) * 96), Math.round((mm[1] / 25.4) * 96)] : customSize(s.paper)
+  if (!px) return null
+  const [w, h] = px
   return s.landscape ? { w: h, h: w } : { w, h }
 }
 
@@ -390,3 +410,26 @@ export function engineGridColor(opacity: number): { Bold: string; Regular: strin
   const a = Math.round(Math.min(100, Math.max(10, opacity))) / 100
   return { Bold: `rgba(204, 204, 204, ${a})`, Regular: `rgba(229, 229, 229, ${a})` }
 }
+
+// ── 纸样 ──────────────────────────────────────────────────────────────────
+/** 新建和换纸时给的五种。间距是场景像素;换纸只改这几项,不动纸的大小。 */
+export const PAPERS = {
+  lined: { gridH: 32, gridV: 0, pattern: null },
+  grid: { gridH: 20, gridV: 20, pattern: null },
+  dots: { gridH: 24, gridV: 24, pattern: 'dots' },
+  cornell: { gridH: 32, gridV: 0, pattern: 'cornell' },
+  blank: { gridH: 0, gridV: 0, pattern: null },
+} as const satisfies Record<string, Pick<BoardSettings, 'gridH' | 'gridV' | 'pattern'>>
+export type PaperKind = keyof typeof PAPERS
+export const PAPER_KINDS = Object.keys(PAPERS) as PaperKind[]
+
+/** 这页是哪一种。间距改过的仍按线的走向归类。 */
+export function paperKind(s: BoardSettings): PaperKind {
+  if (s.pattern === 'cornell') return 'cornell'
+  if (s.pattern === 'dots' && s.gridH && s.gridV) return 'dots'
+  if (!s.gridH && !s.gridV) return 'blank'
+  return s.gridH && s.gridV ? 'grid' : 'lined'
+}
+
+/** 康奈尔的三条分隔线,占页宽 / 页高的比例:线索栏的右边、标题的下边、总结栏的上边。 */
+export const CORNELL = { cue: 0.265, head: 0.093, foot: 0.812 }
