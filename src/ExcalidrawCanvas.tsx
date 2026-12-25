@@ -1190,7 +1190,7 @@ export default function ExcalidrawCanvas({
       // 页面外壳(手机单列壳):顶上没有汉堡钮这一排要挪,胶囊也不归这里封顶 —— 宿主那边登记着页面「⋯」的行,
       // 两边同一个 where 后登记的赢、不合并,这里再登记 capLeftMax 会把那批行盖掉
       if (pageShell.current) { setCapMax(0); return }
-      const top = el.closest(".mb-shell[data-native-chrome][data-wide] .mb-main > .mb-view[data-view='amadeus-drawing']") && el.querySelector<HTMLElement>('.App-menu_top')
+      const top = el.closest(".mb-shell[data-native-chrome][data-wide] .mb-main > .mb-view:is([data-view='amadeus-drawing'], [data-view='amadeus-notebook'])") && el.querySelector<HTMLElement>('.App-menu_top')
       const island = top && top.querySelector<HTMLElement>(':scope > .shapes-section')
       // 菜单钮可能被外壳藏了(display:none,宽 0):当它不存在,只排工具岛
       const menu = top && top.querySelector<HTMLElement>('.main-menu-trigger')
