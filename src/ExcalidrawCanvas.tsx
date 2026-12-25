@@ -992,6 +992,7 @@ export default function ExcalidrawCanvas({
       const page = pageRect(settings, pageRange(settings, b).min)
       // Desk 磁贴要整张(纸张模式也不止第一页),按全部内容适配。
       // 嵌入外壳挂载那一刻同样适配一次(从预览卡切过来画面不跳);之后不像 preview 那样反复重适配(下面那条 effect 只认 preview)。
+      if (paged) requestAnimationFrame(() => requestAnimationFrame(() => { if (alive.current) bookRef.current?.onReady?.() }))
       if (preview || embed) {
         if (els.length) fitInsets(a, host, st, !embed)
         return
@@ -1013,7 +1014,6 @@ export default function ExcalidrawCanvas({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
-      if (paged) requestAnimationFrame(() => requestAnimationFrame(() => { if (alive.current) bookRef.current?.onReady?.() }))
     },
     [settings, initialViewport, initialData, preview, embed, viewMode, paged, measurePads],
   )

@@ -183,6 +183,7 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
           book.layers = layers
           book.tick = () => tick(n => n + 1)
           const go = (from, to, view) => {
+            if (o.throws) throw new Error('no such page')
             if (o.refuse) return false
             book.at = to
             setLayers(l => [...l.filter(x => x.id === from), { id: book.pages[to].id, view, ready: false }])

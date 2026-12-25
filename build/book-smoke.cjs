@@ -158,6 +158,33 @@ async function fingers(t) {
   await (await t.finger([[[size.width * 0.9, y], [size.width * 0.3, y]]], 6))()
   await page.waitForTimeout(900)
   check(t.name('a page that cannot be opened slides back'), (await t.at()) === '1/2' && near(await t.paper(), rest) && !(await page.locator('[data-turning]').count()), await t.at())
+
+  // A tap while the page is still on its way back must not leave it half way
+  await t.open(2)
+  await t.tool('Hand')
+  const still = await t.paper()
+  await page.evaluate(([x, y]) => {
+    window.__motion = true
+    const capture = Element.prototype.setPointerCapture
+    Element.prototype.setPointerCapture = function (id) { if (id !== 77) capture.call(this, id) } // the finger below is not a real one
+    window.addEventListener('pointerup', () => setTimeout(() => {
+      window.__midway = document.querySelector('.amx-grid').getBoundingClientRect().x
+      const c = document.querySelector('canvas.interactive')
+      const e = { pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true }
+      c.dispatchEvent(new PointerEvent('pointerdown', { ...e, buttons: 1 }))
+      setTimeout(() => c.dispatchEvent(new PointerEvent('pointerup', e)), 30)
+    }, 50), { once: true })
+  }, [x, y])
+  await (await t.finger([[[x + 60, y], [x - 20, y]]], 4, 40))()
+  await page.waitForTimeout(700)
+  const midway = await page.evaluate(() => window.__midway)
+  check(t.name('a tap on the way back does not strand the page'), Math.abs(midway - still.x) > 5 && near(await t.paper(), still) && !(await t.face()), `${midway?.toFixed(0)} → ${(await t.paper()).x.toFixed(0)}, home ${still.x.toFixed(0)}`)
+
+  await page.evaluate(() => { window.__motion = false })
+  await t.open(2, { throws: true })
+  await page.locator('[data-page=next]').click()
+  await page.waitForTimeout(1100)
+  check(t.name('a host that throws gets its page back'), (await t.at()) === '1/2' && near(await t.paper(), still) && !(await page.locator('[data-turning]').count()))
 }
 
 async function mouse(t) {
@@ -211,6 +238,9 @@ async function mouse(t) {
   await page.mouse.move(x - 60, size.height * 0.7)
   await page.mouse.down()
   for (let i = 0; i < 12; i++) await page.mouse.move(x - 60 + i * 8, size.height * 0.7 + (i % 3) * 6)
+  await page.keyboard.press('PageDown')
+  await page.waitForTimeout(400)
+  check(t.name('nothing turns in the middle of a stroke'), (await t.at()) === '1/2' && !(await page.locator('[data-turning]').count()), await t.at())
   await page.mouse.up()
   await page.keyboard.press('PageDown')
   await t.done()

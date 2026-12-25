@@ -3,13 +3,14 @@
  *  不变量:
  *  - 画布只装自己这一页,从不换场景。翻页 = 把邻页的样子滑到位,再请宿主挂那一页的画布盖上来。
  *  - 邻页由宿主给图,摆在它翻过去以后真正会在的位置上;新画布挂上来时画面不跳。
- *  - 到位之前不通知宿主;通知以后这块画布不再收输入(data-turning)。宿主说打不开、或迟迟没盖上来,就滑回去。 */
+ *  - 到位之前不通知宿主;开始翻以后这块画布不再收输入(data-turning)。宿主说打不开、或迟迟没盖上来,就滑回去,回到原位才重新收。
+ *  - 正写着一笔、正拖着元素时翻不动:换了画布,这一笔就没了。 */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import { useI18n } from '@xuan/host'
 import { clampViewport, paperSize, type BoardSettings, type Pads } from './geometry'
-import { bookView, createWheelTurner, landing, pullEnough, startSwipe, swipeEnd, swipeTo, type Camera, type Swipe } from './book'
+import { bookView, createWheelTurner, fitsWidth, landing, pullEnough, startSwipe, swipeEnd, swipeTo, type Camera, type Swipe } from './book'
 import type { BookProps, BookView } from './canvasTypes'
 import { PagePill } from './PagePill'
 import { paperInk, type PaperInk } from './paperInk'
@@ -75,7 +76,16 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   const prevRef = useRef<HTMLDivElement>(null)
   const nextRef = useRef<HTMLDivElement>(null)
   const giveUp = useRef(0)
-  useEffect(() => () => window.clearTimeout(giveUp.current), [])
+  /** 第几次翻。宿主的回话来晚了(已经滑回去、或又翻了一次)就不算。 */
+  const turnNo = useRef(0)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      window.clearTimeout(giveUp.current)
+    }
+  }, [])
   const [hint, setHint] = useState<'pull' | 'release' | null>(null)
 
   const size = useCallback(() => {
@@ -126,17 +136,26 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
 
   const settle = useCallback((c: Camera): Camera => clampViewport(live.current.settings, { ...size(), ...c }, null, { pads: pads.current, minZoom: minZoom.current }) ?? c, [size, pads, minZoom])
 
-  const back = useCallback(() => {
+  const back = useCallback((no: number) => {
+    if (!api || !alive.current || no !== turnNo.current || !turning.current) return
+    turnNo.current++
     window.clearTimeout(giveUp.current)
-    turning.current = false
-    hostRef.current?.removeAttribute('data-turning')
-    if (api && slide.current) glideTo(slide.current.rest, { done: () => { slide.current = null; place(api.getAppState()) } })
+    const done = (): void => {
+      slide.current = null
+      turning.current = false
+      hostRef.current?.removeAttribute('data-turning')
+      place(api.getAppState())
+    }
+    if (slide.current) glideTo(slide.current.rest, { done })
+    else done()
   }, [api, glideTo, hostRef, place])
 
   const turn = useCallback((to: -1 | 1 | 'add', axis: 'x' | 'y' = 'x') => {
     const b = live.current.book
     if (!api || !b || turning.current) return
     if (to !== 'add' && (to < 0 ? b.index <= 0 : b.index >= b.count - 1)) return
+    const st = api.getAppState()
+    if (st.newElement || st.selectionElement || st.selectedElementsAreBeingDragged || st.resizingElement || st.isRotating) return
     const delta = to === 'add' ? 1 : to
     // 正在打的字先收进这一页
     const focus = document.activeElement
@@ -145,7 +164,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
     press.current = null
     setHint(null)
     hostRef.current?.setAttribute('data-turning', '')
-    const st = api.getAppState()
+    const no = ++turnNo.current
     const rest = slide.current?.axis === axis ? slide.current.rest : settle(cameraOf(st))
     slide.current = { axis, rest }
     const z = rest.zoom
@@ -156,8 +175,9 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
     glideTo(end, { ms: TURN_MS, done: () => {
       place(api.getAppState())
       const host = live.current.book
-      giveUp.current = window.setTimeout(back, GIVE_UP_MS)
-      void Promise.resolve(to === 'add' ? host?.onAdd(view) : host?.onTurn(delta, view)).then((ok) => { if (ok === false) back() }, back)
+      giveUp.current = window.setTimeout(() => back(no), GIVE_UP_MS)
+      void new Promise<boolean | void>((answer) => answer(to === 'add' ? host?.onAdd(view) : host?.onTurn(delta, view)))
+        .then((ok) => { if (ok === false) back(no) }, () => back(no))
     } })
   }, [api, back, glideTo, hostRef, isTyping, pads, place, settle, size, travel])
 
@@ -187,6 +207,8 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
     if (!api || turning.current) return
     if (more) { // 第二根手指:捏合和两指平移不翻页
       press.current = null
+      slide.current = null
+      place(api.getAppState())
       setHint(null)
       return
     }
@@ -196,11 +218,12 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       id: e.pointerId, from: { x: e.clientX, y: e.clientY }, at: { x: e.clientX, y: e.clientY, t: now }, v: 0, start,
       swipe: startSwipe(live.current.settings, size(), pads.current, minZoom.current, start), panned: false, off: 0,
     }
-  }, [api, minZoom, pads, size])
+  }, [api, minZoom, pads, place, size])
 
   const on = !!book
   useEffect(() => {
     if (!api || !on) return
+    let frame = 0
     const move = (e: PointerEvent): void => {
       const p = press.current
       if (!p || p.id !== e.pointerId) return
@@ -213,11 +236,11 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       if (!p || p.id !== e.pointerId) return
       press.current = null
       setHint(null)
-      if (!p.panned) return
+      if (!p.panned && !slide.current) return // 弹回去的路上点了一下:画面还没到位,接着送回去
       const go = e.type === 'pointercancel' ? 0 : swipeEnd(p.off, performance.now() - p.at.t > 90 ? 0 : p.v, size().width, has())
       // 引擎先收完这次抬起
       deciding.current = true
-      requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
         deciding.current = false
         if (turning.current || press.current) return
         if (go) return turn(go)
@@ -232,6 +255,8 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
     window.addEventListener('pointerup', up, true)
     window.addEventListener('pointercancel', up, true)
     return () => {
+      cancelAnimationFrame(frame)
+      deciding.current = false
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerup', up, true)
       window.removeEventListener('pointercancel', up, true)
@@ -255,10 +280,9 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       const at = cameraOf(api.getAppState())
       const z = at.zoom
       const end = (scrollY: number): boolean => Math.abs(settle({ ...at, scrollY }).scrollY - at.scrollY) * z < 1.5
-      const paper = paperSize(live.current.settings)
       const go = turner({
         dx: e.deltaX * k, dy: e.deltaY * k, now: performance.now(), atTop: end(1e7), atBottom: end(-1e7),
-        fits: !!paper && paper.w * z <= api.getAppState().width,
+        fits: fitsWidth(live.current.settings, api.getAppState().width, z),
       })
       if (go === null) return
       e.preventDefault()

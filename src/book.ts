@@ -16,6 +16,12 @@ export function landing(s: BoardSettings, view: Size, pads: Pads, zoom: number, 
   return c ?? { scrollX: 0, scrollY: 0, zoom: z }
 }
 
+/** 这个缩放下页宽(连两边留白)装得下。装得下才能在页内任何地方横着翻,装不下先横着看。 */
+export function fitsWidth(s: BoardSettings, width: number, zoom: number): boolean {
+  const p = paperSize(s)
+  return !!p && p.w * zoom <= width - 2 * pageSide(width) + 1
+}
+
 /** 横划到头还要再推这么多,才开始露出下一页(只在放大了、页宽装不下时)。 */
 const SLACK = 46
 /** 拖过屏宽的这个比例,松手就翻 / 就加。 */
@@ -45,13 +51,11 @@ export function startSwipe(s: BoardSettings, view: Size, pads: Pads, minZoom: nu
 export function swipeTo(
   s: BoardSettings, view: Size, pads: Pads, w: Swipe, dx: number, dy: number, has: { prev: boolean; next: boolean; pullable: boolean },
 ): { swipe: Swipe; camera: Camera; off: number } {
-  const p = paperSize(s)
   const { base } = w
   const z = base.zoom
   if (!w.axis) {
     if (Math.hypot(dx, dy) < 7) return { swipe: w, camera: base, off: 0 }
-    const fits = !!p && p.w * z <= view.width - 2 * pageSide(view.width) + 1
-    w = { ...w, axis: !fits ? 'free' : Math.abs(dx) > Math.abs(dy) ? 'x' : 'y' }
+    w = { ...w, axis: !fitsWidth(s, view.width, z) ? 'free' : Math.abs(dx) > Math.abs(dy) ? 'x' : 'y' }
   }
   const want: Camera = { zoom: z, scrollX: base.scrollX + (w.axis === 'y' ? 0 : dx / z), scrollY: base.scrollY + (w.axis === 'x' ? 0 : dy / z) }
   const inside = clampViewport(s, { ...view, ...want }, null, { pads }) ?? want
