@@ -107,11 +107,35 @@ test('strokes scale with their points, and what stuck out of the page does not s
 })
 
 test('a group, a frame and a labelled shape move as one', () => {
-  const els = [
-    el('box', 10, 1080, 80, 90, { groupIds: ['g'] }), el('mate', 10, 1123 + PAGE_GAP + 20, 10, 10, { groupIds: ['g'] }),
-    el('shape', 200, 1100, 60, 90), el('label', 210, 1123 + PAGE_GAP + 5, 40, 20, { type: 'text', containerId: 'shape', fontSize: 20 }),
-    el('frame', 400, 1000, 100, 200, { type: 'frame' }), el('kid', 410, 1123 + PAGE_GAP + 2, 10, 10, { frameId: 'frame' }),
+  const below = 1123 + PAGE_GAP
+  const sets = [
+    [el('box', 10, 1080, 80, 90, { groupIds: ['g'] }), el('mate', 10, below + 20, 10, 10, { groupIds: ['g'] })],
+    [el('shape', 200, 1100, 60, 90), el('label', 210, below + 5, 40, 20, { type: 'text', containerId: 'shape', fontSize: 20 })],
+    [el('frame', 400, 1000, 100, 200, { type: 'frame' }), el('kid', 410, below + 2, 10, 10, { frameId: 'frame' })],
+    // Two inner groups under one outer group, met on both pages
+    [el('n1', 10, 1080, 9, 9, { groupIds: ['in1', 'out'] }), el('n2', 10, below + 20, 9, 9, { groupIds: ['in2', 'out'] }), el('n3', 40, below + 20, 9, 9, { groupIds: ['in2', 'out'] })],
+    // A grouped frame whose child names only the frame
+    [el('gf', 400, 1000, 100, 200, { type: 'frame', groupIds: ['g2'] }), el('gkid', 410, below + 2, 10, 10, { frameId: 'gf' }), el('gmate', 10, below + 9, 10, 10, { groupIds: ['g2'] })],
   ]
-  const plan = reflowPages(a4, { ...a4, flow: 'h' }, els)
-  assert.deepEqual(els.map((e) => plan.pageOf(e.id)), [0, 0, 0, 0, 0, 0])
+  for (const els of sets) {
+    const after = apply(els, reflowPages(a4, { ...a4, flow: 'h' }, [...els, el('far', 10, 3 * below + 50)]).moves)
+    const shift = els.map((e, i) => [after[i].x - e.x, after[i].y - e.y].join())
+    assert.equal(new Set(shift).size, 1, els[0].id)
+  }
+})
+
+test('a rotated shape ends up inside the page, corners included', () => {
+  const e = el('r', 700, 1070, 50, 30, { angle: Math.PI / 4 })
+  const m = { ...e, ...reflowPages(a4, land, [e]).moves.get('r') }
+  const half = ((m.width + m.height) * Math.SQRT1_2) / 2
+  assert.ok(m.y + m.height / 2 + half <= paperSize(land).h + 0.01, `${m.y + m.height / 2 + half}`)
+})
+
+test('deleted elements stay where they are and count for nothing', () => {
+  const { moves } = reflowPages(a4, land, [el('a', 40, 60), el('gone', 40, 1080, 50, 30, { isDeleted: true })])
+  assert.equal(moves.size, 0)
+})
+
+test('a view without a usable zoom is left alone', () => {
+  for (const zoom of [0, -1, NaN]) assert.equal(clampViewport(a4, { ...phone, zoom, scrollX: 0, scrollY: 0 }, null, { pads }), null)
 })

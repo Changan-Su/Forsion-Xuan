@@ -124,7 +124,14 @@ const CAP_PROBE: React.CSSProperties = {
 const V_GRAD = 'linear-gradient(90deg, var(--amx-grid-line) 0 1px, transparent 1px)'
 const H_GRAD = 'linear-gradient(180deg, var(--amx-grid-line) 0 1px, transparent 1px)'
 
-const samePaper = (a: BoardSettings, b: BoardSettings): boolean => a.paper === b.paper && a.landscape === b.landscape && a.flow === b.flow
+/** 换了就要搬内容的那几项设置。 */
+const PAPER_KEYS = ['paper', 'landscape', 'flow'] as const
+type PaperPatch = Partial<Pick<BoardSettings, (typeof PAPER_KEYS)[number]>>
+const hasPaper = (s: BoardSettings, want: PaperPatch): boolean => PAPER_KEYS.every((k) => !(k in want) || want[k] === s[k])
+const samePaper = (a: BoardSettings, b: BoardSettings): boolean => hasPaper(a, { paper: b.paper, landscape: b.landscape, flow: b.flow })
+interface Spot { x: number; y: number; w: number }
+const spotOf = (e: { x: number; y: number; width: number }): Spot => ({ x: e.x, y: e.y, w: e.width })
+const sameSpot = (a: Spot, b: Spot): boolean => a.x === b.x && a.y === b.y && a.w === b.w
 const clampNum = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -801,6 +808,12 @@ export default function ExcalidrawCanvas({
   const goPage = useRef<number | null>(null)
   const goTimer = useRef(0)
   useEffect(() => () => window.clearTimeout(goTimer.current), [])
+  /** 用户自己动了画面:不再滑,也不再等着去新页。 */
+  const takeOver = useCallback(() => {
+    stopGlide()
+    window.clearTimeout(goTimer.current)
+    goPage.current = null
+  }, [stopGlide])
   const addPage = useCallback((end: 'before' | 'after') => {
     // 从此刻显示的页数往外加,不从设置里那个数加:内容可能早就占到更后面的页了
     const page = end === 'after' ? range.max + 1 : range.min - 1
@@ -875,14 +888,16 @@ export default function ExcalidrawCanvas({
   clampRef.current = clampView
   useEffect(() => {
     if (!api) return
+    let frame = 0
     const up = (e: PointerEvent): void => {
       if (!touches.current.delete(e.pointerId) || touches.current.size) return
       // 引擎处理完这次抬起再收尾:它不一定还会报一次视口
-      requestAnimationFrame(() => { if (!touches.current.size) clampRef.current(api.getAppState()) })
+      frame = requestAnimationFrame(() => { if (!touches.current.size) clampRef.current(api.getAppState()) })
     }
     window.addEventListener('pointerup', up, true)
     window.addEventListener('pointercancel', up, true)
     return () => {
+      cancelAnimationFrame(frame)
       window.removeEventListener('pointerup', up, true)
       window.removeEventListener('pointercancel', up, true)
     }
@@ -971,31 +986,75 @@ export default function ExcalidrawCanvas({
   }, [preview, api, tryFit])
 
   /** 换尺寸 / 方向 / 排布 = **搬用户内容**:每个元素跟着它所在的那一页走(见 reflowPages)。进 undo 栈(IMMEDIATELY)。
-   *  只认在这块画布上点的:别的设备改了设置,搬好的内容会随场景同步过来,这里再搬一次就错位了。 */
-  const reflowFrom = useRef<BoardSettings | null>(null)
-  /** 缩过的页:缩到原来的几分之几,以及缩完那一刻页里各元素的版本号。撤销会换掉全部版本号,那时这个比例就不能再用。 */
-  const shrunk = useRef(new Map<number, { k: number; versions: Map<string, number> }>())
+   *  只认在这块画布上点的:别的设备改了设置,搬好的内容会随场景同步过来,这里再搬一次就错位了。
+   *  asked = 已交给宿主、还没回来的改动。宿主先写盘,连着点两下会分几次回来,全部到齐才搬一次。
+   *  moved = 内容已经在位(撤销 / 重做带回来的),设置回来时不用再搬。 */
+  const paperAsk = useRef<{ was: PaperPatch; want: PaperPatch; moved: boolean; at: number } | null>(null)
+  /** 每页现在是原来的几分之几(见 reflowPages 的 shrunk)。 */
+  const shrunk = useRef<ReadonlyMap<number, number>>(new Map())
+  /** 这块画布上搬过的每一次。撤销只会把元素放回去,不会动纸张设置:认出代表元素回到了搬之前的位置,就把纸也换回去。 */
+  const reflows = useRef<{ was: PaperPatch; want: PaperPatch; id: string; before: Spot; after: Spot; shrunk: readonly [ReadonlyMap<number, number>, ReadonlyMap<number, number>] }[]>([])
+  /** 等了 10 秒还没回来 = 宿主没存成,不再等。 */
+  const openAsk = useCallback(() => {
+    if (paperAsk.current && performance.now() - paperAsk.current.at > 10_000) paperAsk.current = null
+    return paperAsk.current
+  }, [])
+  const askPaper = useCallback((patch: PaperPatch, moved: boolean) => {
+    const open = openAsk()
+    const was = Object.fromEntries(Object.keys(patch).map((k) => [k, settings[k as keyof PaperPatch]]))
+    paperAsk.current = { was: { ...was, ...(open?.moved ? {} : open?.was) }, want: { ...open?.want, ...patch }, moved, at: performance.now() }
+  }, [settings, openAsk])
   const changePaper = useCallback((patch: Partial<BoardSettings>) => {
-    if (settings.paper && !samePaper(settings, { ...settings, ...patch })) reflowFrom.current ??= settings
+    const paper = Object.fromEntries(PAPER_KEYS.filter((k) => k in patch).map((k) => [k, patch[k]])) as PaperPatch
+    if (settings.paper && !hasPaper(settings, paper)) askPaper(paper, false)
     onSettings(patch)
-  }, [settings, onSettings])
+  }, [settings, onSettings, askPaper])
+  const seenPaper = useRef(settings)
   useEffect(() => {
-    const from = reflowFrom.current
-    if (!from || !api || samePaper(from, settings)) return
-    reflowFrom.current = null
-    if (!settings.paper) return
-    const els = api.getSceneElements()
-    const version = new Map(els.map((el) => [el.id, el.version]))
-    const valid = [...shrunk.current].filter(([, p]) => [...p.versions].some(([id, v]) => version.get(id) === v))
-    const plan = reflowPages(from, settings, els as unknown as PageElement[], new Map(valid.map(([page, p]) => [page, p.k])))
-    if (!plan.moves.size) return
+    if (!api) return
+    const ask = openAsk()
+    const changed = !samePaper(seenPaper.current, settings)
+    seenPaper.current = settings
+    if (!ask || !hasPaper(settings, ask.want)) {
+      if (changed && !ask) {
+        // 别处换的纸,内容也是那边搬的:这里记的比例和搬动都对不上了
+        shrunk.current = new Map()
+        reflows.current = []
+      }
+      return
+    }
+    paperAsk.current = null
+    const from = { ...settings, ...ask.was }
+    if (ask.moved || !settings.paper || samePaper(from, settings)) return
+    // 连同已删除的一起交回去:updateScene 是整个替换,少了删除记录,别的设备稍后同步来的旧内容会把删掉的带回来
+    const els = api.getSceneElementsIncludingDeleted()
+    const plan = reflowPages(from, settings, els as unknown as PageElement[], shrunk.current)
+    const before = shrunk.current
+    shrunk.current = plan.shrunk
     const next = els.map((el) => {
       const move = plan.moves.get(el.id)
       return move ? newElementWith(el, move as never) : el
     })
-    shrunk.current = new Map([...plan.shrunk].map(([page, k]) => [page, { k, versions: new Map(next.filter((el) => plan.pageOf(el.id) === page).map((el) => [el.id, el.version])) }]))
+    const i = els.findIndex((el) => plan.moves.has(el.id))
+    if (i < 0) return
+    reflows.current.push({ was: ask.was, want: ask.want, id: els[i].id, before: spotOf(els[i]), after: spotOf(next[i]), shrunk: [before, plan.shrunk] })
     api.updateScene({ elements: next, captureUpdate: CaptureUpdateAction.IMMEDIATELY })
-  }, [api, settings])
+  }, [api, settings, openAsk])
+  /** 撤销 / 重做跨过了一次搬动:纸张设置跟着走。 */
+  const followUndo = useCallback((elements: readonly OrderedExcalidrawElement[]) => {
+    if (!reflows.current.length || openAsk()) return
+    for (const r of reflows.current) {
+      const back = hasPaper(settings, r.want)
+      if (!back && !hasPaper(settings, r.was)) continue
+      const el = elements.find((e) => e.id === r.id)
+      if (!el || !sameSpot(spotOf(el), back ? r.before : r.after)) continue
+      shrunk.current = r.shrunk[back ? 0 : 1]
+      const patch = back ? r.was : r.want
+      askPaper(patch, true)
+      onSettings(patch)
+      return
+    }
+  }, [settings, onSettings, askPaper, openAsk])
 
   // 改设置后画布本身没动,onChange/onScrollChange 都不会来 —— 主动重排一次(顺带算一遍页数)。
   useEffect(() => {
@@ -1135,16 +1194,18 @@ export default function ExcalidrawCanvas({
       onPointerDownCapture={(e) => {
         const m = e.pointerType === 'mouse'
         if (m !== mouse) setMouse(m)
-        stopGlide()
+        takeOver()
         if (e.isPrimary) {
           const st = e.pointerType === 'touch' ? api?.getAppState() : null
           const at = st && { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }
           finger.current = at ? { zoom: at.zoom, atEnd: atStripEnd(settings, at, bounds, { pads: pads.current, minZoom: minZoom.current }) } : null
           touches.current.clear() // 主触点按下 = 屏幕上没有别的手指,抬起事件丢了的一并清掉
+        } else if (finger.current) {
+          finger.current = { ...finger.current, atEnd: false } // 两指平移不算拖页
         }
         if (e.pointerType === 'touch') touches.current.add(e.pointerId)
       }}
-      onWheelCapture={stopGlide}
+      onWheelCapture={takeOver}
     >
       <Excalidraw
         onExcalidrawAPI={setApi}
@@ -1183,6 +1244,7 @@ export default function ExcalidrawCanvas({
             setKeysOpen(true)
           }
           syncRange(elements)
+          followUndo(elements)
           setPaperBg(appState.viewBackgroundColor === PAPER_BACKGROUND)
           const v = clampView(appState)
           pendingPaperBounds.current = null

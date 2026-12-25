@@ -140,6 +140,7 @@ export interface PageElement {
   y: number
   width: number
   height: number
+  angle?: number
   isDeleted?: boolean
   groupIds?: readonly string[]
   containerId?: string | null
@@ -153,8 +154,18 @@ export interface PageElement {
 /** 一个元素按页搬动后要改的字段。 */
 export type PageMove = Partial<Pick<PageElement, 'x' | 'y' | 'width' | 'height' | 'points' | 'strokeWidth' | 'fontSize' | 'fixedSegments'>>
 
-/** 元素真正占的框:线和手写的点可以在 x / y 的左上方。旋转不计。 */
+/** 元素真正占的框:线和手写的点可以在 x / y 的左上方;转过的按转完以后的四角算(引擎绕框的中心转)。 */
 function inkBox(e: PageElement): Bounds {
+  const b = flatBox(e)
+  if (!e.angle) return b
+  const [cos, sin] = [Math.abs(Math.cos(e.angle)), Math.abs(Math.sin(e.angle))]
+  const [w, h] = [b.maxX - b.minX, b.maxY - b.minY]
+  const [cx, cy] = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]
+  const [hw, hh] = [(w * cos + h * sin) / 2, (w * sin + h * cos) / 2]
+  return { minX: cx - hw, minY: cy - hh, maxX: cx + hw, maxY: cy + hh }
+}
+
+function flatBox(e: PageElement): Bounds {
   const pts = e.points
   if (!pts?.length) return { minX: e.x, minY: e.y, maxX: e.x + e.width, maxY: e.y + e.height }
   let minX = Infinity
@@ -177,26 +188,34 @@ const joinBox = (a: Bounds | undefined, b: Bounds): Bounds =>
  *  - 页内偏移不变;新页放不下的那一页,整页按左上角等比缩到放得下(笔画粗细、字号一起缩),其余页不缩。
  *  - `shrunk` = 每页现在是原来的几分之几(没有 = 没缩过)。换到放得下的纸时按它放大回去,来回试纸不会越缩越小;
  *    返回值里是搬完以后的新值。
- *  - 成组的、框里的、容器和它的文字算一件,归到这一件左上角所在的那页。
+ *  - 成组的(含组里套组)、框里的、容器和它的文字算一件,归到这一件左上角所在的那页。
  *  - 越过原来页边的部分不算进缩放:一笔画出了纸外,不该让整页跟着缩小。 */
 export function reflowPages(
   from: BoardSettings,
   to: BoardSettings,
   els: readonly PageElement[],
   shrunk: ReadonlyMap<number, number> = new Map(),
-): { moves: Map<string, PageMove>; shrunk: Map<number, number>; pageOf: (id: string) => number | undefined } {
+): { moves: Map<string, PageMove>; shrunk: Map<number, number> } {
   const out = new Map<string, PageMove>()
   const left = new Map<number, number>()
   const src = paperSize(from)
   const dst = paperSize(to)
-  if (!src || !dst) return { moves: out, shrunk: left, pageOf: () => undefined }
+  if (!src || !dst) return { moves: out, shrunk: left }
   const live = els.filter((e) => !e.isDeleted)
   const byId = new Map(live.map((e) => [e.id, e]))
-  const unitOf = (e: PageElement): string => {
-    const owner = (e.containerId && byId.get(e.containerId)) || e
-    if (owner.frameId && byId.has(owner.frameId)) return owner.frameId
-    return owner.groupIds?.[owner.groupIds.length - 1] ?? owner.id
+  // 并查集:同组、同框、容器和文字,牵上一个就是一件
+  const parent = new Map<string, string>()
+  const root = (k: string): string => {
+    let r = k
+    for (let up = parent.get(r); up !== undefined && up !== r; up = parent.get(r)) r = up
+    parent.set(k, r)
+    return r
   }
+  for (const e of live) {
+    const ties = [...(e.groupIds ?? []).map((g) => `g:${g}`), ...[e.containerId, e.frameId].filter((id) => id && byId.has(id)).map((id) => `e:${id}`)]
+    for (const tie of ties) parent.set(root(tie), root(`e:${e.id}`))
+  }
+  const unitOf = (e: PageElement): string => root(`e:${e.id}`)
   const units = new Map<string, Bounds>()
   for (const e of live) units.set(unitOf(e), joinBox(units.get(unitOf(e)), inkBox(e)))
   const pageOf = new Map<string, number>()
@@ -236,7 +255,7 @@ export function reflowPages(
       ...(e.fixedSegments ? { fixedSegments: e.fixedSegments.map((g) => ({ ...g, start: pt(g.start), end: pt(g.end) })) } : {}),
     })
   }
-  return { moves: out, shrunk: left, pageOf: (id) => { const e = byId.get(id); return e && pageOf.get(unitOf(e)) } }
+  return { moves: out, shrunk: left }
 }
 
 /** 纸张之外留出的余量(占**单页**边长的比例;整条页带外面留的就是这么一圈)。 */
@@ -286,7 +305,7 @@ export function clampViewport(
 ): { scrollX: number; scrollY: number; zoom: number } | null {
   const paper = paperSize(s)
   const strip = stripRect(s, bounds)
-  if (!paper || !strip || !v.width || !v.height) return null
+  if (!paper || !strip || !v.width || !v.height || !(v.zoom > 0)) return null
   const zoom = Math.max(v.zoom, opts.minZoom ?? 0)
   const { pads } = opts
   const [l, r] = pads ? [pads.left / zoom, pads.right / zoom] : [paper.w * MARGIN, paper.w * MARGIN]

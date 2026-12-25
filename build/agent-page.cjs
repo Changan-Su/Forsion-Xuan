@@ -153,7 +153,7 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
           onSettings({ tools, ...patch }) {
             if (tools) Object.assign(window.__tools, tools)
             // A host writes the file first and hands the new settings back later.
-            if (Object.keys(patch).length) setTimeout(() => window.__setBoard(patch), 60)
+            if (Object.keys(patch).length) setTimeout(() => root === window.__canvasRoot && window.__setBoard(patch), 60)
           },
           ...(o.viewport ? { initialViewport: o.viewport } : {}),
           ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
