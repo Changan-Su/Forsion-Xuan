@@ -14,7 +14,9 @@
  *   Board history probe (mounts the real Canvas):
  *   await page.mountCanvas(scene, opts)→ mounts <Canvas> with a registerApplier hook (replacing the previous one);
  *                                        opts.viewport = initialViewport {x, y, z}; opts.sendToAgent = pass onSendToAgent
- *                                        (refs collected in window.__sentToAgent). opts.paper selects a paper size.
+ *                                        (refs collected in window.__sentToAgent). opts.paper selects a paper size;
+ *                                        opts.settings sets any board setting. Later patches are applied like a host does.
+ *   await page.setBoard(patch)         → change settings from outside, the way another device's change arrives
  *   await page.applyRemote(scene, opts)→ calls the canvas applier (opts = { agentTurn } for agent writes)
  *   await page.canvasScene()           → the canvas's current scene (parsed serializeAsJSON)
  *   await page.canvasCamera(pannedFrom)→ settled { x, y, z } from onViewportChange. Optional previous camera
@@ -65,7 +67,7 @@ function hostShim() {
   return out.outputFiles[0].text
 }
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8">
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <script>window.EXCALIDRAW_ASSET_PATH = location.origin + '/'; window.EXCALIDRAW_EXPORT_SOURCE = 'Forsion Xuan agent page'</script>
 <link rel="stylesheet" href="/excalidraw.css">
 <script src="/host-shim.js"></script>
@@ -81,14 +83,14 @@ const H = window.__xuanHostShim
 const host = {
   react: H.React, reactDOM: H.reactDOM, reactClient: H.reactClient, jsx: H.jsx,
   mountHostReact(el, node, onDispose) { const root = H.reactClient.createRoot(el); root.render(node); return { render: n => root.render(n), dispose() { root.unmount(); onDispose && onDispose() } } },
-  UI_ZOOM_EVENT: 'forsion:ui-zoom', useNativeChromeExtras() {}, reducedMotion: () => true, useEscape() {},
+  UI_ZOOM_EVENT: 'forsion:ui-zoom', useNativeChromeExtras() {}, reducedMotion: () => !window.__motion, useEscape() {},
   registerMessages: m => Object.assign(messages, m), translate, translateFor: (l, k) => (messages[k] && messages[k][l]) || k,
   useI18n: () => ({ t: translate }), engineReady: () => load('/excalidraw.js'),
 }
 window.__xuanReady = ForsionXuanRenderer.open(host).then(r => { window.__xuan = r; return r.agent && r.agent.version })
 </script></body></html>`
 
-async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true, phone = false } = {}) {
+async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true, phone = false, touch } = {}) {
   for (const f of ['renderer.js', 'renderer.css', 'excalidraw.js', 'excalidraw.css', 'fonts']) {
     if (!fs.existsSync(path.join(assetsDir, f))) throw new Error(`${path.join(assetsDir, f)} missing; run npm run build`)
   }
@@ -104,6 +106,8 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
     }
   }
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US',
+    // A touch tablet: { width, height }
+    ...(touch ? { viewport: touch, screen: touch, hasTouch: true, isMobile: true } : {}),
     ...(phone ? {viewport:{width:390,height:844},screen:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36',hasTouch:true} : {}) })
   const shim = hostShim()
   const errors = []
@@ -135,7 +139,7 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
     async mountCanvas(scene, opts = {}) {
       await call(([s, o]) => new Promise((resolve) => {
         const H = window.__xuanHostShim
-        const settings = { gridH: 0, gridV: 0, paper: o.paper ?? null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0 }
+        const settings = { gridH: 0, gridV: 0, paper: o.paper ?? null, landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0, ...o.settings }
         window.__applier = null
         window.__readScene = null
         window.__sentToAgent = []
@@ -143,17 +147,26 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
         window.__canvasCamera = null
         window.__tools = {...o.tools}
         const root = window.__canvasRoot = H.reactClient.createRoot(document.getElementById('canvas'))
-        root.render(H.React.createElement(window.__xuan.Canvas, {
-          initialData: s, theme: 'light', langCode: 'en', settings, initialTools:o.tools, onSettings(patch) {if(patch.tools) Object.assign(window.__tools,patch.tools)},
+        window.__settings = settings
+        const draw = () => root.render(H.React.createElement(window.__xuan.Canvas, {
+          initialData: s, theme: 'light', langCode: 'en', settings: window.__settings, initialTools:o.tools,
+          onSettings({ tools, ...patch }) {
+            if (tools) Object.assign(window.__tools, tools)
+            // A host writes the file first and hands the new settings back later.
+            if (Object.keys(patch).length) setTimeout(() => root === window.__canvasRoot && window.__setBoard(patch), 60)
+          },
           ...(o.viewport ? { initialViewport: o.viewport } : {}),
           ...(o.sendToAgent ? { onSendToAgent(ref) { window.__sentToAgent.push(ref) } } : {}),
           onViewportChange(view) { window.__canvasCamera = view },
           onSceneChange(read) { window.__readScene = read },
           registerApplier(fn) { window.__applier = fn; resolve(); return () => { window.__applier = null } },
         }))
+        window.__setBoard = (patch) => { window.__settings = { ...window.__settings, ...patch }; draw() }
+        draw()
       }), scene, opts)
       await page.waitForFunction(() => !!document.querySelector('.excalidraw canvas'))
     },
+    setBoard: (patch) => call(([p]) => window.__setBoard(p), patch),
     applyRemote: (scene, opts) => call(([s, o]) => window.__applier(s, o || undefined), scene, opts ?? null),
     canvasScene: () => page.evaluate(() => (window.__readScene ? JSON.parse(window.__readScene()) : null)),
     canvasCamera: (pannedFrom) => page.evaluate(async (from) => {

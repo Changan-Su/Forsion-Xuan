@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Paper boards open at page width on phones, with the page below the toolbar. Zooming out stops at one whole page; with two fingers you can go further and the page comes back when you let go.
+- Adding a page is always one tap, one page, and the view moves to the new page. On touch screens you can also pull past the last page and let go. The button is no longer hidden by the bottom bar or by "Scroll back to content".
+- Changing the paper size, orientation or page layout keeps everything on its own page. If a page no longer fits, that page's content is scaled down together; while the board stays open, changing back or undoing restores both the paper and the content.
+- 纸张白板在手机上按页宽打开，页头在工具栏下面。缩小到看得见一整页为止；双指可以捏得更小，松手会回来。
+- 点一次加一页，画面跟着到新页。触屏上也可以把最后一页继续往上拉，松手就加一页。按钮不再被底部工具栏或「滚动回到内容」盖住。
+- 换纸张大小、横竖方向或页面排布时，每页的内容留在自己那一页。新页放不下时，那一页的内容整体缩小；白板没关之前，换回来或撤销，纸张和内容都恢复原样。
+
 ## 0.2.5
 
 - Finger writing on phones is unbroken and stays under the finger, including on older Android WebViews. Resting a palm while you write no longer ends the stroke, and a pinch no longer leaves a mark on the board.

@@ -132,6 +132,132 @@ export function reflowPoint(s: BoardSettings, from: PaperFlow, to: PaperFlow, x:
   return { x: dst.x + (x - src.x), y: dst.y + (y - src.y) }
 }
 
+/** reflowPages 用到的元素字段。 */
+export interface PageElement {
+  id: string
+  type: string
+  x: number
+  y: number
+  width: number
+  height: number
+  angle?: number
+  isDeleted?: boolean
+  groupIds?: readonly string[]
+  containerId?: string | null
+  frameId?: string | null
+  points?: readonly (readonly number[])[]
+  strokeWidth?: number
+  fontSize?: number
+  fixedSegments?: readonly { start: readonly number[]; end: readonly number[] }[] | null
+}
+
+/** 一个元素按页搬动后要改的字段。 */
+export type PageMove = Partial<Pick<PageElement, 'x' | 'y' | 'width' | 'height' | 'points' | 'strokeWidth' | 'fontSize' | 'fixedSegments'>>
+
+/** 元素真正占的框:线和手写的点可以在 x / y 的左上方;转过的按转完以后的四角算(引擎绕框的中心转)。 */
+function inkBox(e: PageElement): Bounds {
+  const b = flatBox(e)
+  if (!e.angle) return b
+  const [cos, sin] = [Math.abs(Math.cos(e.angle)), Math.abs(Math.sin(e.angle))]
+  const [w, h] = [b.maxX - b.minX, b.maxY - b.minY]
+  const [cx, cy] = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]
+  const [hw, hh] = [(w * cos + h * sin) / 2, (w * sin + h * cos) / 2]
+  return { minX: cx - hw, minY: cy - hh, maxX: cx + hw, maxY: cy + hh }
+}
+
+function flatBox(e: PageElement): Bounds {
+  const pts = e.points
+  if (!pts?.length) return { minX: e.x, minY: e.y, maxX: e.x + e.width, maxY: e.y + e.height }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [px, py] of pts) {
+    if (px < minX) minX = px
+    if (py < minY) minY = py
+    if (px > maxX) maxX = px
+    if (py > maxY) maxY = py
+  }
+  return { minX: e.x + minX, minY: e.y + minY, maxX: e.x + maxX, maxY: e.y + maxY }
+}
+
+const joinBox = (a: Bounds | undefined, b: Bounds): Bounds =>
+  a ? { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) } : b
+
+/** 换尺寸 / 方向 / 排布时,每页的内容跟着自己那一页走。`moves` = 要改的元素(没变的不在里面)。
+ *  - 页内偏移不变;新页放不下的那一页,整页按左上角等比缩到放得下(笔画粗细、字号一起缩),其余页不缩。
+ *  - `shrunk` = 每页现在是原来的几分之几(没有 = 没缩过)。换到放得下的纸时按它放大回去,来回试纸不会越缩越小;
+ *    返回值里是搬完以后的新值。
+ *  - 成组的(含组里套组)、框里的、容器和它的文字算一件,归到这一件左上角所在的那页。
+ *  - 越过原来页边的部分不算进缩放:一笔画出了纸外,不该让整页跟着缩小。 */
+export function reflowPages(
+  from: BoardSettings,
+  to: BoardSettings,
+  els: readonly PageElement[],
+  shrunk: ReadonlyMap<number, number> = new Map(),
+): { moves: Map<string, PageMove>; shrunk: Map<number, number> } {
+  const out = new Map<string, PageMove>()
+  const left = new Map<number, number>()
+  const src = paperSize(from)
+  const dst = paperSize(to)
+  if (!src || !dst) return { moves: out, shrunk: left }
+  const live = els.filter((e) => !e.isDeleted)
+  const byId = new Map(live.map((e) => [e.id, e]))
+  // 并查集:同组、同框、容器和文字,牵上一个就是一件
+  const parent = new Map<string, string>()
+  const root = (k: string): string => {
+    let r = k
+    for (let up = parent.get(r); up !== undefined && up !== r; up = parent.get(r)) r = up
+    parent.set(k, r)
+    return r
+  }
+  for (const e of live) {
+    const ties = [...(e.groupIds ?? []).map((g) => `g:${g}`), ...[e.containerId, e.frameId].filter((id) => id && byId.has(id)).map((id) => `e:${id}`)]
+    for (const tie of ties) parent.set(root(tie), root(`e:${e.id}`))
+  }
+  const unitOf = (e: PageElement): string => root(`e:${e.id}`)
+  const units = new Map<string, Bounds>()
+  for (const e of live) units.set(unitOf(e), joinBox(units.get(unitOf(e)), inkBox(e)))
+  const pageOf = new Map<string, number>()
+  const used = new Map<number, { w: number; h: number }>()
+  for (const [id, b] of units) {
+    const page = pageIndexAt(from, b.minX, b.minY)
+    const at = pageRect(from, page)!
+    const cur = used.get(page) ?? { w: 0, h: 0 }
+    pageOf.set(id, page)
+    used.set(page, { w: Math.max(cur.w, Math.min(b.maxX - at.x, src.w)), h: Math.max(cur.h, Math.min(b.maxY - at.y, src.h)) })
+  }
+  const scale = new Map<number, number>()
+  for (const [page, { w, h }] of used) {
+    const was = shrunk.get(page) ?? 1
+    let k = Math.min(1 / was, w > 0 ? dst.w / w : Infinity, h > 0 ? dst.h / h : Infinity)
+    if (Math.abs(k - 1) < 1e-9) k = 1
+    scale.set(page, k)
+    if (was * k < 1 - 1e-9) left.set(page, was * k)
+  }
+  for (const e of live) {
+    const page = pageOf.get(unitOf(e))!
+    const a = pageRect(from, page)!
+    const b = pageRect(to, page)!
+    const k = scale.get(page)!
+    const x = b.x + (e.x - a.x) * k
+    const y = b.y + (e.y - a.y) * k
+    if (k === 1) {
+      if (x !== e.x || y !== e.y) out.set(e.id, { x, y })
+      continue
+    }
+    const pt = (p: readonly number[]): number[] => p.map((n) => n * k)
+    out.set(e.id, {
+      x, y, width: e.width * k, height: e.height * k,
+      ...(e.points ? { points: e.points.map(pt) } : {}),
+      ...(e.strokeWidth ? { strokeWidth: e.strokeWidth * k } : {}),
+      ...(e.fontSize ? { fontSize: e.fontSize * k } : {}),
+      ...(e.fixedSegments ? { fixedSegments: e.fixedSegments.map((g) => ({ ...g, start: pt(g.start), end: pt(g.end) })) } : {}),
+    })
+  }
+  return { moves: out, shrunk: left }
+}
+
 /** 纸张之外留出的余量(占**单页**边长的比例;整条页带外面留的就是这么一圈)。 */
 export const MARGIN = 0.06
 
@@ -145,24 +271,68 @@ export interface Viewport {
   height: number
 }
 
-/** 纸张硬边界:把视口钳回「整条页带 + MARGIN」之内(0.18.1 没有 scrollConstraints,只能事后纠偏)。
+/** 页带四周留的空(画布 CSS px):盖在画布上的工具岛、底栏,加上「新建页面」按钮。 */
+export interface Pads {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** 适应页宽时纸两侧留的空。 */
+export const pageSide = (width: number): number => Math.min(24, width * 0.02)
+
+/** 一页刚好看得全的两档缩放,都不超过 100%:`width` = 页宽占满,`page` = 整页都在四周留空以内(缩小的下限)。
+ *  无限画布或量不到尺寸 → null。 */
+export function pageZooms(s: BoardSettings, view: { width: number; height: number }, pads: Pads): { width: number; page: number } | null {
+  const p = paperSize(s)
+  const side = pageSide(view.width)
+  const w = view.width - 2 * side
+  const h = view.height - pads.top - pads.bottom
+  if (!p || w <= 0 || h <= 0) return null
+  const width = Math.min(1, w / p.w)
+  return { width, page: Math.min(width, h / p.h) }
+}
+
+/** 纸张硬边界:把视口钳回「整条页带 + 四周留空」之内(0.18.1 没有 scrollConstraints,只能事后纠偏)。
  *  无限画布 / 已在范围内 → null,调用方据此跳过 updateScene,不然就是自激循环。
- *  ponytail: 只钳滚动不钳缩放 —— 缩放下限会把「一眼看完整篇」这个正当需求也堵死,而「越界不可画」
- *  本来就由遮罩的命中测试保证,不靠缩放。 */
-export function clampViewport(s: BoardSettings, v: Viewport, bounds: Bounds | null = null): { scrollX: number; scrollY: number; zoom: number } | null {
+ *  不给 opts:只钳滚动,留空按 MARGIN。给了 minZoom:比它还小的缩放拉回来,画面中心不动。 */
+export function clampViewport(
+  s: BoardSettings,
+  v: Viewport,
+  bounds: Bounds | null = null,
+  opts: { pads?: Pads; minZoom?: number } = {},
+): { scrollX: number; scrollY: number; zoom: number } | null {
   const paper = paperSize(s)
   const strip = stripRect(s, bounds)
-  if (!paper || !strip || !v.width || !v.height) return null
-  const mx = paper.w * MARGIN
-  const my = paper.h * MARGIN
-  const zoom = v.zoom
+  if (!paper || !strip || !v.width || !v.height || !(v.zoom > 0)) return null
+  const zoom = Math.max(v.zoom, opts.minZoom ?? 0)
+  const { pads } = opts
+  const [l, r] = pads ? [pads.left / zoom, pads.right / zoom] : [paper.w * MARGIN, paper.w * MARGIN]
+  const [t, b] = pads ? [pads.top / zoom, pads.bottom / zoom] : [paper.h * MARGIN, paper.h * MARGIN]
   const sw = v.width / zoom // 视口在场景坐标下的宽高
   const sh = v.height / zoom
-  // 视口比页带+余量还宽 → 居中(文档视图的常态);否则钳住,让可视区不越出边界
-  const scrollX = sw >= strip.w + 2 * mx ? (sw - strip.w) / 2 - strip.x : clampNum(v.scrollX, sw - strip.x - strip.w - mx, mx - strip.x)
-  const scrollY = sh >= strip.h + 2 * my ? (sh - strip.h) / 2 - strip.y : clampNum(v.scrollY, sh - strip.y - strip.h - my, my - strip.y)
-  const settled = Math.abs(scrollX - v.scrollX) < 0.5 && Math.abs(scrollY - v.scrollY) < 0.5
+  const x0 = v.scrollX + (sw - v.width / v.zoom) / 2
+  const y0 = v.scrollY + (sh - v.height / v.zoom) / 2
+  // 放得下页带和留空 → 居中(文档视图的常态);上下排布时页宽放得下就居中,纸不左右晃。否则钳住,可视区不越出边界
+  const scrollX = sw >= strip.w + l + r ? l + (sw - l - r - strip.w) / 2 - strip.x
+    : pads && s.flow === 'v' && sw >= strip.w ? (sw - strip.w) / 2 - strip.x
+      : clampNum(x0, sw - strip.x - strip.w - r, l - strip.x)
+  const scrollY = sh >= strip.h + t + b ? t + (sh - t - b - strip.h) / 2 - strip.y : clampNum(y0, sh - strip.y - strip.h - b, t - strip.y)
+  const settled = zoom === v.zoom && Math.abs(scrollX - v.scrollX) < 0.5 && Math.abs(scrollY - v.scrollY) < 0.5
   return settled ? null : { scrollX, scrollY, zoom }
+}
+
+/** 画面是不是已经停在页带尾巴上(差几个像素也算)。 */
+export function atStripEnd(s: BoardSettings, v: Viewport, bounds: Bounds | null, opts: { pads?: Pads; minZoom?: number }): boolean {
+  const end = clampViewport(s, { ...v, ...(s.flow === 'h' ? { scrollX: -1e7 } : { scrollY: -1e7 }) }, bounds, opts)
+  return !!end && end.zoom === v.zoom && Math.abs(s.flow === 'h' ? end.scrollX - v.scrollX : end.scrollY - v.scrollY) * v.zoom < 4
+}
+
+/** 拖过了页带尾巴多少(画布 CSS px);没拖过 → 0。`next` = clampViewport 给出的落点。 */
+export function pullPastEnd(s: BoardSettings, v: { scrollX: number; scrollY: number; zoom: number }, next: { scrollX: number; scrollY: number; zoom: number } | null): number {
+  if (!next || next.zoom !== v.zoom) return 0
+  return Math.max(0, (s.flow === 'h' ? next.scrollX - v.scrollX : next.scrollY - v.scrollY) * v.zoom)
 }
 
 const clampNum = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)

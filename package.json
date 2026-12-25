@@ -43,7 +43,8 @@
     "typecheck": "tsc --noEmit",
     "smoke:agent": "node build/agent-smoke.cjs",
     "smoke:phone-drawer": "node build/phone-drawer-smoke.cjs",
-    "smoke:phone-pen": "node build/phone-pen-smoke.cjs"
+    "smoke:phone-pen": "node build/phone-pen-smoke.cjs",
+    "smoke:paper": "node build/paper-smoke.cjs"
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "npm:@zsviczian/excalidraw@0.18.122",
