@@ -534,12 +534,15 @@ async function main() {
     device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await pill(t); await fingers(t) }),
     device('tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, async (t) => { await pill(t); await fingers(t) }),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => { await pill(t); await mouse(t) }),
+    device('narrow window', {}, { width: 480, height: 820 }, narrow),
+  ])
+  // In two halves: with every browser open at once the wheel checks see their notches arrive too far apart
+  await Promise.all([
     device('zoom phone', { phone: true }, { width: 390, height: 844 }, zoom),
     device('zoom tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, zoom),
     device('zoom desktop', {}, { width: 1280, height: 820 }, zoom),
     device('zoom safety phone', { phone: true }, { width: 390, height: 844 }, zoomSafety),
     device('zoom safety tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, zoomSafety),
-    device('narrow window', {}, { width: 480, height: 820 }, narrow),
   ])
   if (!results.length) throw new Error(`No group name contains "${only}"`)
   const bad = results.filter((ok) => !ok).length
