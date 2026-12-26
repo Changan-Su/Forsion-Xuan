@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Page pictures from `pages.image` keep everything in place on pages with frames. The drawing used to sit too low when a frame was the topmost thing on the page, and shifted when something stuck out of a frame.
-- 页上有框时，`pages.image` 出的整页图不再错位。以前框在页面最上方时，内容会整体偏下；框里的东西伸出框外时，内容也会偏。
+- Page pictures from `pages.image` no longer shift when a frame is the topmost thing on the page, or when something sticks out of a frame at the top or left.
+- 框在页面最上方，或框里的东西伸出框的上边、左边时，`pages.image` 出的整页图不再整体偏移。
 
 ## 0.2.7
 
