@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
 
 - Notebook pages have zoom writing: a large pad at the bottom where you write a small part of the page. It moves on as you reach the right, "New line" goes down one ruled line, and a full page continues on the next. On a computer the button appears once a pen has been used.
 - In narrow windows the notebook's page pill no longer covers the buttons in the bottom left.
