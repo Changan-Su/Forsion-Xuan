@@ -199,7 +199,7 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
                 onSettings({ tools, ...patch }) { if (tools) book.tools = { ...book.tools, ...tools }; if (Object.keys(patch).length) { p.settings = { ...p.settings, ...patch }; book.tick() } },
                 onViewportChange(v) { if (!old) window.__canvasCamera = v },
                 onSceneChange(read) { const s = JSON.parse(read()); p.scene = s; book.saves.push([p.id, s.elements.map(e => e.id)]) },
-                registerApplier: () => () => {},
+                registerApplier(fn) { p.apply = fn; return () => { p.apply = null } },
                 book: {
                   index: i, count: book.pages.length, prev: face(book.pages[i - 1]), next: face(book.pages[i + 1]),
                   onTurn: (d, view) => go(l.id, i + d, view),

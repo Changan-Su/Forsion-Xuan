@@ -74,8 +74,10 @@ export interface BookProps {
    *  `view` as its initialViewport, and unmount this one once the new one calls onReady. This canvas slides back when the
    *  callback resolves false, throws, or has not led to an unmount after 8 seconds. */
   onTurn: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
-  /** The same for a page added after the last one, on this page's paper. Called by the pill, and by pulling the last page
-   *  sideways once it has something on it; never by the wheel or a key. */
+  /** The same for a page added after the last one, on this page's paper. Called by the pill, by pulling the last page
+   *  sideways once it has something on it, and by zoom writing when the last page is full (New line works on an empty
+   *  one too); never by the wheel or a key.
+   *  Zoom writing stays open on the next page only if that page's `initialViewport` is this same `view` object. */
   onAdd: (view: BookView) => boolean | void | Promise<boolean | void>
   /** The page count in the pill was tapped. Absent = plain text. */
   onOverview?: () => void

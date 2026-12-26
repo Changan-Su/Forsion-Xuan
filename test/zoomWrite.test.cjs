@@ -9,7 +9,7 @@ const esbuild = require('esbuild')
 const root = path.join(__dirname, '..')
 const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xuan-zoom-')), 'zoom.cjs')
 esbuild.buildSync({ stdin: { contents: "export * from './src/zoomWrite'; export * from './src/geometry'", resolveDir: root, loader: 'ts' }, bundle: true, format: 'cjs', platform: 'node', target: 'es2022', outfile, logLevel: 'silent' })
-const { DEFAULT_BOARD, PAPERS, PAPER_KINDS, advance, homeSpot, lineStep, newLine, openingSpot, paperSize, regionSize } = require(outfile)
+const { DEFAULT_BOARD, PAPERS, PAPER_KINDS, advance, homeSpot, keepOnPage, lineStep, newLine, openingSpot, paperSize, regionSize } = require(outfile)
 
 const lined = { ...DEFAULT_BOARD, ...PAPERS.lined, paper: 'A4' }
 const phone = { width: 390, height: 206 }
@@ -70,4 +70,17 @@ test('it opens at the top of a blank page and under what is already written', ()
 test('Cornell paper starts right of the cue column', () => {
   const s = { ...lined, ...PAPERS.cornell }
   assert.ok(homeSpot(s).x > paperSize(s).w * 0.265)
+})
+
+test('a place from another page is brought back onto this paper', () => {
+  for (const paper of Object.keys(PAPERS)) for (const landscape of [false, true]) {
+    const s = { ...DEFAULT_BOARD, paper, landscape, gridH: 32 }
+    const page = paperSize(s)
+    if (!page) continue
+    const size = regionSize(s, { width: 1180, height: 222 }, false)
+    const at = keepOnPage(s, size, { x: 5000, y: 5000 })
+    assert.ok(at.x < page.w && at.x >= 0, paper)
+    assert.ok(at.y === 0 || at.y + size.h <= page.h + 1e-6, paper)
+    assert.deepEqual(keepOnPage(s, size, homeSpot(s)), homeSpot(s))
+  }
 })

@@ -43,7 +43,9 @@ export interface BookHandle {
   press(e: { pointerId: number; pointerType: string; clientX: number; clientY: number }, more: boolean): void
   /** 正在翻:输入一律不收。 */
   busy(): boolean
-  /** 去邻页,或在末页后面加一页。已经在翻、或翻不了 = 什么都不做。 */
+  /** 在翻,或者拖页松手后还没停住。 */
+  moving(): boolean
+  /** 去邻页,或在末页后面加一页。已经在翻、翻不了、或 `locked` = 什么都不做。 */
   turn(to: -1 | 1 | 'add'): void
 }
 
@@ -62,7 +64,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   isTyping: (t: EventTarget | null) => boolean
   /** 别处(放大书写的格子)正写着一笔:翻不动。 */
   locked: () => boolean
-  /** 要翻了,`view` 就是交给宿主的那个对象。 */
+  /** 开始翻了,画面还没滑。`view` 就是滑完以后交给宿主的那个对象;宿主那时仍可能说打不开。 */
   onLeave: (view: BookView) => void
 }): {
   handle: BookHandle
@@ -322,7 +324,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   }, [api, on, hostRef, isTyping, selectionFree, turn])
 
   const handle = useRef<BookHandle>(null!)
-  handle.current ??= { hold: () => null, place: () => {}, press: () => {}, busy: () => turning.current, turn: () => {} }
+  handle.current ??= { hold: () => null, place: () => {}, press: () => {}, busy: () => turning.current, moving: () => turning.current || deciding.current || !!slide.current, turn: () => {} }
   Object.assign(handle.current, { hold, place, press: startPress, turn })
 
   const face = (delta: -1 | 1): React.ReactNode => {
