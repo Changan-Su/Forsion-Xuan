@@ -4,8 +4,10 @@
 
 - Notebook pages have zoom writing: a large pad at the bottom where you write a small part of the page. It moves on as you reach the right, "New line" goes down one ruled line, and a full page continues on the next. On a computer the button appears once a pen has been used.
 - In narrow windows the notebook's page pill no longer covers the buttons in the bottom left.
+- Hosts can add their own rows to the whiteboard's main menu (`menuRows`).
 - 笔记本新增「放大书写」：底部一个大格子，把页上的一小块放大来写。写到右边自动往前，「换行」往下走一行，写满一页接着写下一页。电脑上用过手写笔以后才出现这个按钮。
 - 窗口较窄时，笔记本的页码不再盖住左下角的按钮。
+- 宿主可以往白板的主菜单里加自己的行（`menuRows`）。
 
 ## 0.2.6
 

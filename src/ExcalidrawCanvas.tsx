@@ -345,6 +345,7 @@ export default function ExcalidrawCanvas({
   onSettings,
   onSceneChange,
   onSendToAgent,
+  menuRows,
   registerApplier,
   viewMode = false,
   preview = false,
@@ -1474,6 +1475,9 @@ export default function ExcalidrawCanvas({
               {t('boardkeys.title')}
             </MainMenu.Item>
           )}
+          {menuRows?.map(({ id, label, icon: Icon, on, run }) => (
+            <MainMenu.Item key={id} icon={Icon && <Icon size={16} />} selected={on} onSelect={() => run()} data-host-row={id}>{label}</MainMenu.Item>
+          ))}
           <MainMenu.Separator />
           {/* 主题由 App 统一下发(theme prop),这里只要那颗切换按钮,不开 fork 的「跟随系统」档 */}
           {/* 手机档没有底部视图岛的位置(引擎的手机工具栏占着),三个开关进这里;禅模式引擎本就不给手机 */}

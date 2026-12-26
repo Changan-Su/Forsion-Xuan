@@ -42,6 +42,9 @@ export interface CanvasProps {
    *  (Genesis:usePhoneForm()),转成横屏 / 抽屉形态时撤掉,画布当场退回自己的汉堡钮。老画布不认这个值:手机上照旧自带汉堡钮。
    *  'page' 只在手机档生效:平板(宿主可能也当它是手机形态,比如竖屏)不注册句柄、汉堡钮照旧,宿主拿不到句柄就不列行。 */
   shellMode?: 'head' | 'page'
+  /** The host's own rows in the canvas's main menu, above the canvas settings. Not in `menuItems()`: with shellMode 'page'
+   *  the host draws that menu and puts its rows there itself. */
+  menuRows?: readonly BoardMenuItem[]
   /** One page of a notebook; hosts check the renderer's `pages?.version === 1` first. The canvas shows that page alone.
    *  Pages turn by one-finger or hand-tool panning past the side the page already rested against, by the wheel past the
    *  top or bottom, by Page Up / Page Down, by the left and right arrows when nothing is selected, and by the page pill.
