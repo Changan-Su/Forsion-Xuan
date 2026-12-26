@@ -16,6 +16,16 @@ export interface PageImageOptions {
 /** 笔迹有粗细,会超出引擎按点算的框:导出时四周多留这么多(场景像素)。 */
 const BLEED = 40
 
+/** 框名字画在框上方,占 20.5(引擎 FRAME_STYLE:字号 14 × 行高 1.25 + 间距 3)。 */
+const FRAME_NAME = 24
+
+/** 看不见的一小块,放在所有元素(连同框名字)的左上角,导出图的原点就是它。
+ *  引擎自己算原点时加上框名字、不算框里的元素,和 getCommonBounds 对不上。 */
+const cornerAt = (x: number, y: number) => ({
+  id: 'page-image-corner', type: 'rectangle', x, y, width: 1, height: 1, angle: 0, strokeColor: 'transparent', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid',
+  roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false,
+})
+
 /** 不是纸张白板 → null。空白页也出图(只有底色和线)。 */
 export async function pageImage(scene: SceneLike, settings: BoardSettings, opts: PageImageOptions): Promise<Blob | null> {
   const page = paperSize(settings)
@@ -40,9 +50,10 @@ export async function pageImage(scene: SceneLike, settings: BoardSettings, opts:
   if (seen.length) {
     const words = seen.filter((e) => e.type === 'text') as unknown as { originalText?: string; text?: string; fontSize?: number; fontFamily?: number }[]
     if (words.length) await createLibEngine().ensureFonts(words.map((e) => ({ text: String(e.originalText ?? e.text ?? ''), fontSize: e.fontSize ?? 20, fontFamily: e.fontFamily })))
-    const [minX, minY] = getCommonBounds(seen)
+    const [minX, top] = getCommonBounds(seen)
+    const minY = top - FRAME_NAME
     const ink = await libOf().exportToCanvas({
-      elements: seen,
+      elements: [...seen, cornerAt(minX, minY)],
       files: (scene as { files?: unknown }).files ?? null,
       exportPadding: BLEED,
       appState: { exportBackground: false, viewBackgroundColor: 'transparent', exportWithDarkMode: false },

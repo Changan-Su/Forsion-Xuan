@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Page pictures from `pages.image` keep everything in place on pages with frames. The drawing used to sit too low when a frame was the topmost thing on the page, and shifted when something stuck out of a frame.
+- 页上有框时，`pages.image` 出的整页图不再错位。以前框在页面最上方时，内容会整体偏下；框里的东西伸出框外时，内容也会偏。
+
 ## 0.2.7
 
 - Notebook pages have zoom writing: a large pad at the bottom where you write a small part of the page. It moves on as you reach the right, "New line" goes down one ruled line, and a full page continues on the next. On a computer the button appears once a pen has been used.
