@@ -100,7 +100,7 @@ export function installBoardRightPan(host: HTMLElement, api: ExcalidrawImperativ
   const blankCanvas = (e: PointerEvent): HTMLCanvasElement | null => {
     if (e.button !== 2 || e.pointerType !== 'mouse') return null
     const t = e.target
-    if (!(t instanceof HTMLCanvasElement) || !t.classList.contains('excalidraw__canvas') || !t.classList.contains('interactive')) return null
+    if (!(t instanceof HTMLCanvasElement) || !t.classList.contains('excalidraw__canvas') || !t.classList.contains('interactive') || t.closest('.amx-zw')) return null
     const st = api.getAppState()
     // 查看模式归引擎(那里任何键拖都是平移);编辑文字 / 画到一半 / 正在框选 / 缩放旋转 / 裁图中:都不抢
     if (st.viewModeEnabled || st.editingTextElement || st.newElement || st.multiElement || st.selectionElement

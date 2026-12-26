@@ -15,7 +15,11 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`)
 }
 
+/** `node build/book-smoke.cjs zoom` runs only the groups whose name contains "zoom". */
+const only = process.argv[2]
+
 async function device(name, options, size, run) {
+  if (only && !name.includes(only)) return
   const h = await openAgentPage(options)
   const { page } = h
   await page.addStyleTag({ content: '#canvas{width:100vw;height:100vh}' })
@@ -54,7 +58,7 @@ async function device(name, options, size, run) {
     await run(t)
     check(t.name('no page errors'), !h.errors.length, h.errors.slice(0, 2).join(' / '))
   } catch (e) {
-    check(t.name('ran to the end'), false, String(e).split('\n')[0])
+    check(t.name('ran to the end'), false, [String(e).split('\n')[0], ...h.errors.slice(0, 2)].join(' / '))
   } finally {
     await h.close()
   }
@@ -269,12 +273,278 @@ async function mouse(t) {
   check(t.name('choosing one changes this page only'), await page.evaluate(() => window.__book.pages.map((p) => p.settings.pattern).join()) === 'cornell,')
 }
 
+/** The page pill against the buttons in the bottom left, as the notebook's column gets narrower. */
+async function narrow(t) {
+  const { page } = t
+  for (const width of [900, 510, 480, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await t.open(3)
+    const seen = await page.evaluate(() => {
+      const pill = document.querySelector('.amx-pagepill').getBoundingClientRect()
+      const buttons = [...document.querySelectorAll('.layer-ui__wrapper__footer-left button')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
+      return {
+        buttons: buttons.length,
+        covered: buttons.filter((r) => r.left < pill.right && r.right > pill.left && r.top < pill.bottom && r.bottom > pill.top).length,
+        inside: pill.left >= 0 && pill.right <= innerWidth && pill.bottom <= innerHeight,
+      }
+    })
+    check(t.name(`at ${width}px the page pill covers no button`), seen.buttons > 0 && !seen.covered && seen.inside, JSON.stringify(seen))
+  }
+}
+
+/** Zoom writing: the enlarged pad under the page. */
+/** What the zoom writing groups share. */
+function padTools(t) {
+  const { page } = t
+  const button = page.locator('.amx-tool[data-zoomwrite]')
+  const open = async () => {
+    if (!(await button.count())) await page.locator('.amx-tool[data-more]').click()
+    await button.click()
+    await page.locator('.amx-zw .amx-grid').waitFor()
+    await page.waitForTimeout(350)
+  }
+  /** Where the patch is on the page, in page units. */
+  const patch = () => page.evaluate(() => {
+    const layer = [...document.querySelectorAll('.layer')].at(-1)
+    const [g, r] = [layer.querySelector('.amx-grid').getBoundingClientRect(), layer.querySelector('.amx-zw-region').getBoundingClientRect()]
+    const k = g.width / 793.7
+    return { x: (r.x - g.x) / k, y: (r.y - g.y) / k, w: r.width / k, top: r.y, foot: r.bottom }
+  })
+  const pad = () => page.evaluate(() => { const r = [...document.querySelectorAll('.layer')].at(-1).querySelector('.amx-zw-pad').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
+  const write = async (from, to, y = 0.5) => {
+    const p = await pad()
+    await page.mouse.move(p.x + p.w * from, p.y + p.h * y)
+    await page.mouse.down()
+    for (let i = 1; i <= 10; i++) await page.mouse.move(p.x + p.w * (from + (to - from) * i / 10), p.y + p.h * y + (i % 3) * 6)
+    await page.mouse.up()
+  }
+  const live = (n) => page.evaluate((i) => window.__book.pages[i].scene.elements.filter((e) => !e.isDeleted).map((e) => ({ id: e.id, x: e.x, y: e.y, w: e.width, color: e.strokeColor })), n)
+  const fresh = async (n) => (await live(n)).filter((e) => !/^p\d+s/.test(e.id))
+
+  return { button, open, patch, pad, write, live, fresh }
+}
+
+async function zoom(t) {
+  const { page, size } = t
+  const { button, open, patch, pad, write, live, fresh } = padTools(t)
+  await t.open(2)
+  if (size.width === 1280) {
+    check(t.name('a computer that never saw a pen has no zoom writing'), !(await button.count()))
+    await page.evaluate(() => document.querySelector('.amx-pagepill-n').dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'pen', pointerId: 9, bubbles: true })))
+    await button.waitFor({ timeout: 2000 }).catch(() => {})
+    check(t.name('a computer that has seen a pen has it'), await button.count() === 1)
+  }
+  await open()
+  const at = await patch()
+  check(t.name('opens under what is written, in view above the pad'), at.y > 290 && at.y < 340 && at.top >= 0 && at.foot <= (await pad()).y + 1, JSON.stringify(at))
+  const pill = await page.evaluate(() => { const [a, b] = ['.amx-pagepill', '.amx-zw'].map((s) => document.querySelector(s).getBoundingClientRect()); return b.top - a.bottom })
+  check(t.name('the page pill sits above the pad'), pill >= 0, String(pill))
+  const bars = await page.evaluate(() => Math.min(...[...document.querySelectorAll('.layer-ui__wrapper__footer-left, .App-bottom-bar .App-toolbar, .amx-pagepill')].map((e) => e.getBoundingClientRect()).filter((r) => r.height).map((r) => r.top)))
+  check(t.name('no bottom button covers the patch'), at.foot <= bars, `${at.foot} vs ${bars}`)
+
+  await write(0.1, 0.4)
+  await page.waitForTimeout(700)
+  const one = (await fresh(0))[0]
+  const [p, scale] = [await pad(), (await patch()).w]
+  check(t.name('a stroke lands on the page where the pad shows it, that much smaller'), one && Math.abs(one.x - (at.x + scale * 0.1)) < 3 && Math.abs(one.w - scale * 0.3) < 4, JSON.stringify({ one, at, p }))
+  check(t.name('and the patch stays'), Math.abs((await patch()).x - at.x) < 1)
+  await write(0.6, 0.9)
+  await page.waitForTimeout(900)
+  const moved = await patch()
+  check(t.name('writing at the right moves half a patch on'), Math.abs(moved.x - at.x - at.w / 2) < 2 && Math.abs(moved.y - at.y) < 1, JSON.stringify(moved))
+  await page.locator('[data-zoom=line]').click()
+  await page.waitForTimeout(400)
+  const line = await patch()
+  check(t.name('New line goes one ruled line down, back to the start'), Math.abs(line.x - at.x) < 1 && Math.abs(line.y - at.y - 32) < 1, JSON.stringify(line))
+
+  // Undo belongs to the page
+  const before = (await fresh(0)).length
+  await write(0.1, 0.3, 0.3)
+  await page.waitForTimeout(300)
+  const written = (await fresh(0)).length
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await page.waitForTimeout(500)
+  check(t.name('undo takes back the last stroke only'), written === before + 1 && (await fresh(0)).length === before, `${before} ${written} ${(await fresh(0)).length}`)
+  await write(0.1, 0.3, 0.3)
+  await page.waitForTimeout(500)
+  check(t.name('and it does not come back with the next one'), (await fresh(0)).length === before + 1, String((await fresh(0)).length))
+
+  // Down the page until it is full: the next page takes over, pad still open, at its top
+  const rows = Math.ceil((1123 - (await patch()).y) / 32) + 1
+  for (let i = 0; i < rows && (await t.at()) === '1/2'; i++) { await page.locator('[data-zoom=line]').last().click(); await page.waitForTimeout(40) }
+  await t.done()
+  await page.waitForTimeout(400)
+  const next = await patch()
+  check(t.name('a full page goes on to the next, from its top'), (await t.at()) === '2/2' && Math.abs(next.y - 104) < 2 && Math.abs(next.x - 92) < 2, `${await t.at()} ${JSON.stringify(next)}`)
+  const first = await t.files()
+  await write(0.1, 0.4)
+  await page.waitForTimeout(500)
+  check(t.name('writing there goes into that page alone'), first === 'new+p0s p1s' && (await t.files()) === 'new+p0s new+p1s' && (await fresh(1)).length === 1, `${first} → ${await t.files()}`)
+  for (let i = 0; i < 40 && (await t.at()) === '2/2'; i++) { await page.locator('[data-zoom=line]').last().click(); await page.waitForTimeout(40) }
+  await t.done()
+  check(t.name('after the last page it adds one'), (await t.at()) === '3/3', await t.at())
+
+  // The eraser works in the pad too
+  await page.locator('[data-page=prev]').last().click()
+  await t.done()
+  await page.waitForTimeout(300)
+  check(t.name('turning keeps the pad open'), await page.locator('.amx-zw').count() === 1)
+  await page.locator('[data-zoom=close]').last().click()
+  await page.waitForTimeout(300)
+  check(t.name('closing gives the page its room back'), !(await page.locator('.amx-zw').count()) && await page.evaluate(() => Math.abs(document.querySelector('.excalidraw').getBoundingClientRect().height - innerHeight) < 1))
+  check(t.name('every page kept its own strokes'), (await live(0)).filter((e) => /^p0s/.test(e.id)).length === 12 && (await live(1)).filter((e) => /^p1s/.test(e.id)).length === 12)
+  await t.open(1, { blank: 0 })
+  await open()
+  check(t.name('a blank page opens at its top'), Math.abs((await patch()).y - 104) < 2)
+  await write(0.1, 0.3)
+  await page.waitForTimeout(400)
+  await t.tool('Eraser').catch(async () => { await page.keyboard.press('e') })
+  await write(0.05, 0.35)
+  await page.waitForTimeout(500)
+  check(t.name('the eraser erases there'), !(await fresh(0)).length, JSON.stringify(await fresh(0)))
+}
+
+/** Ink and pages survive what can interrupt a stroke in the pad. */
+async function zoomSafety(t) {
+  const { page, size } = t
+  const { open, patch, pad, write, live, fresh } = padTools(t)
+  const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z'
+  const at = async (fx, fy) => { const p = await pad(); return [p.x + p.w * fx, p.y + p.h * fy] }
+  /** Press and drag without lifting. */
+  const begin = async (y = 0.4) => {
+    await page.mouse.move(...await at(0.1, y))
+    await page.mouse.down()
+    for (let i = 1; i <= 8; i++) await page.mouse.move(...await at(0.1 + i * 0.03, y + (i % 2) * 0.05))
+  }
+  const turning = () => page.evaluate(() => document.querySelector('.amx-boardhost').hasAttribute('data-turning'))
+  const remote = (edit) => page.evaluate((src) => {
+    const p = window.__book.pages[0]
+    const elements = p.scene.elements.map((e) => ({ ...e }))
+    new Function('els', src)(elements)
+    p.apply({ ...p.scene, elements })
+  }, edit)
+
+  // The other device writes while a stroke is under way here
+  await t.open(2)
+  await open()
+  await begin()
+  await remote(`Object.assign(els.find(e => e.id === 'p0s0'), { x: 300, version: 9, versionNonce: 777 }); els.push({ ...els.find(e => e.id === 'p0s1'), id: 'far', y: 700, version: 1, versionNonce: 5, index: undefined })`)
+  await page.waitForTimeout(100)
+  await page.mouse.up()
+  await page.waitForTimeout(400)
+  const mixed = await live(0)
+  check(t.name('a stroke keeps what another device changed meanwhile'), mixed.find((e) => e.id === 'p0s0')?.x === 300 && mixed.some((e) => e.id === 'far') && mixed.length === 14, JSON.stringify({ n: mixed.length, x: mixed.find((e) => e.id === 'p0s0')?.x }))
+  await write(0.1, 0.3, 0.7)
+  await page.waitForTimeout(400)
+  check(t.name('and so does the next one'), (await live(0)).length === 15 && (await live(0)).some((e) => e.id === 'far'), String((await live(0)).length))
+
+  // Two quick strokes are two undo steps
+  const had = (await live(0)).length
+  await write(0.1, 0.2, 0.3)
+  await write(0.25, 0.35, 0.3)
+  await page.waitForTimeout(400)
+  const two = (await live(0)).length
+  await page.keyboard.press(undo)
+  await page.waitForTimeout(400)
+  check(t.name('two quick strokes undo one at a time'), two === had + 2 && (await live(0)).length === had + 1, `${had} ${two} ${(await live(0)).length}`)
+
+  // The lift never arrives
+  await begin(0.6)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.waitForTimeout(300)
+  check(t.name('leaving the window ends the stroke and keeps it'), (await live(0)).length === had + 2, String((await live(0)).length))
+  await page.evaluate(() => document.querySelector('[data-page=next]').click()) // the button of the mouse is still down
+  await t.done()
+  check(t.name('and pages turn again'), (await t.at()) === '2/2' && !(await turning()), await t.at())
+  await page.mouse.up()
+
+  // Closing, and the canvas going away, with the pen still down
+  await begin()
+  await page.evaluate(() => document.querySelector('[data-zoom=close]').click())
+  await page.waitForTimeout(400)
+  await page.mouse.up()
+  const kept = await fresh(1)
+  check(t.name('closing in the middle of a stroke keeps it whole'), !(await page.locator('.amx-zw').count()) && kept.length === 1 && kept[0].w > 40, JSON.stringify(kept))
+  await open()
+  await begin(0.7)
+  await page.evaluate(() => { window.__canvasRoot.unmount(); window.__canvasRoot = null })
+  const left = await fresh(1)
+  check(t.name('so does unmounting the canvas'), left.length === 2 && left.every((e) => e.w > 40), JSON.stringify(left))
+  check(t.name('nothing else on that page is gone'), (await live(1)).length === 14, String((await live(1)).length))
+  await page.mouse.up()
+
+  // A smaller page next, and the edges of the paper
+  await t.open(2, { papers: [{}, { paper: 'A5' }] })
+  await open()
+  for (let i = 0; i < 18; i++) { await page.locator('[data-zoom=line]').click(); await page.waitForTimeout(20) }
+  await page.waitForTimeout(300)
+  await page.locator('.amx-zw-pad canvas.interactive').focus().catch(() => {})
+  await page.locator('[data-page=next]').last().click()
+  await t.done()
+  await page.waitForTimeout(500)
+  const small = await page.evaluate(() => { const [g, r] = ['.amx-grid', '.amx-zw-region'].map((q) => document.querySelector(q).getBoundingClientRect()); const h = document.querySelector('.excalidraw').getBoundingClientRect(); return { over: r.bottom - g.bottom, seen: r.top >= h.top - 1 && r.bottom <= h.bottom + 1 } })
+  check(t.name('a smaller next page keeps the patch on the paper and in view'), (await t.at()) === '2/2' && small.over < 1 && small.seen, JSON.stringify(small))
+  // In a wide window the last step along a line reaches past the right edge of the paper
+  if (size.width > 600) {
+    await page.setViewportSize({ width: 1560, height: 820 })
+    await t.open(1)
+    await open()
+    await write(0.7, 0.8, 0.3)
+    await page.waitForTimeout(900)
+    const off = await page.evaluate(() => {
+      const [grid, pad] = ['.amx-zw [data-zoom-lines]', '.amx-zw-pad'].map((q) => document.querySelector(q).getBoundingClientRect())
+      return { past: pad.right - grid.right, hit: document.elementFromPoint((grid.right + pad.right) / 2, pad.y + pad.height / 2)?.className }
+    })
+    check(t.name('no stroke starts beside the paper'), off.past > 6 && off.hit === 'amx-zw-off', JSON.stringify(off))
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    await t.open(2)
+    await page.locator('[data-page=next]').last().click()
+    await t.done()
+    await open()
+  }
+
+  // Files dropped on the pad, and a right drag there
+  const drop = await page.evaluate(() => document.querySelector('.amx-zw canvas.interactive').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })))
+  check(t.name('the pad takes no dropped files'), !drop)
+  const camera = () => page.evaluate(() => { const r = document.querySelector('.amx-grid').getBoundingClientRect(); return `${r.x | 0},${r.y | 0}` })
+  const still = await camera()
+  await page.mouse.move(...await at(0.5, 0.3))
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(...await at(0.3, 0.8), { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  await page.waitForTimeout(200)
+  check(t.name('a right drag in the pad does not move the page'), (await camera()) === still, `${still} ${await camera()}`)
+  if (size.width > 600) {
+    await t.tool('Highlighter')
+    await write(0.1, 0.3, 0.3)
+    await page.waitForTimeout(400)
+    const order = await live(1)
+    check(t.name('a highlighter stroke goes under the writing, as on the page'), order.length === 13 && !/^p1s/.test(order[0].id), order.slice(0, 2).map((e) => e.id).join())
+    await write(0.1, 0.2)
+    const from = parseInt(await t.at())
+    await page.keyboard.press('PageUp')
+    await t.done()
+    check(t.name('Page Up works after writing'), parseInt(await t.at()) === from - 1, `${from} → ${await t.at()}`)
+  }
+}
+
 async function main() {
   await Promise.all([
     device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await pill(t); await fingers(t) }),
     device('tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, async (t) => { await pill(t); await fingers(t) }),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => { await pill(t); await mouse(t) }),
+    device('narrow window', {}, { width: 480, height: 820 }, narrow),
   ])
+  // In two halves: with every browser open at once the wheel checks see their notches arrive too far apart
+  await Promise.all([
+    device('zoom phone', { phone: true }, { width: 390, height: 844 }, zoom),
+    device('zoom tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, zoom),
+    device('zoom desktop', {}, { width: 1280, height: 820 }, zoom),
+    device('zoom safety phone', { phone: true }, { width: 390, height: 844 }, zoomSafety),
+    device('zoom safety tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, zoomSafety),
+  ])
+  if (!results.length) throw new Error(`No group name contains "${only}"`)
   const bad = results.filter((ok) => !ok).length
   console.log(bad ? `${bad} of ${results.length} failed` : `${results.length} checks passed`)
   if (bad) process.exitCode = 1

@@ -43,7 +43,7 @@
 .amx-face-lines { position: absolute; inset: 0; mix-blend-mode: multiply; }
 .excalidraw.theme--dark .amx-face-lines { mix-blend-mode: screen; }
 .amx-face-hint { position: absolute; top: 40%; inset-inline-start: 28px; font-size: var(--ui-font-body, 13px); color: var(--text-muted, #777); white-space: nowrap; }
-.amx-boardhost[data-turning] .excalidraw { pointer-events: none; }
+.amx-boardhost[data-turning] .excalidraw, .amx-boardhost[data-turning] .amx-zw { pointer-events: none; }
 /* 页码岛。皮照抄视图岛;手机上在工具岛上面居中,别处在右下角。 */
 .amx-boardhost .excalidraw .amx-pagepill {
   position: absolute; z-index: 4; bottom: 16px; inset-inline-end: 16px;
@@ -63,6 +63,7 @@
 .amx-boardhost .excalidraw .amx-pagepill button:disabled svg { opacity: 0.35; }
 .amx-boardhost .excalidraw .amx-pagepill button:not(:disabled):hover { background-image: linear-gradient(var(--button-hover-bg, rgba(127, 127, 127, 0.12)) 0 0); }
 .amx-boardhost .excalidraw .amx-pagepill[data-mid] { inset-inline-end: auto; left: 50%; transform: translateX(-50%); }
+.amx-boardhost .excalidraw .amx-pagepill[data-up] { bottom: calc(var(--amx-foot, 52px) + 8px); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill { inset-inline-end: auto; left: 50%; transform: translateX(-50%); bottom: calc(var(--amx-foot, 64px) + 8px); box-shadow: var(--shadow-island); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill :is(button, .amx-pagepill-n) { background-color: transparent; }
 /* 左右排布时按钮立起来:横躺着要占掉一大条页外空间,竖起来只占十几像素,正好塞进页间的余量。
@@ -235,3 +236,21 @@
   /* 宽度钉成 max-content 再封顶:只写 max-width 的话,折行后最小内容宽塌成一颗按钮,引擎那张网格会把中列分窄、整条竖成一列 */
   width: max-content; max-width: calc(var(--amx-embed-w, 100vw) - 104px);
 }
+
+/* ── 放大书写(ZoomWriter.tsx)── 面板占宿主的底部,引擎那块画布跟着变矮,工具岛、页码岛自己就让开了。 */
+.amx-boardhost[data-zoomwrite] { --amx-zw: min(266px, 56vh); box-sizing: border-box; padding-bottom: calc(var(--amx-zw) + env(safe-area-inset-bottom, 0px)); }
+.amx-zw {
+  position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--amx-zw) + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  display: flex; flex-direction: column; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); box-sizing: border-box;
+  background: var(--bg, #fff); color: var(--text, inherit); box-shadow: 0 -1px 0 var(--border, rgba(127, 127, 127, 0.25)); user-select: none;
+}
+.amx-zw-head { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 14px; font-size: var(--ui-font-body, 13px); color: var(--text-muted, #777); }
+.amx-zw-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.amx-zw-head i { font-style: normal; }
+.amx-zw-head button { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text, inherit); font: inherit; cursor: pointer; }
+.amx-zw-head button:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.amx-zw-pad { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; box-shadow: 0 0 0 1px var(--border, rgba(127, 127, 127, 0.25)); }
+.amx-zw-pad:not([data-ready]) .excalidraw { pointer-events: none; }
+.amx-zw-off { position: absolute; inset: 0; z-index: 3; background: var(--amx-matte); touch-action: none; }
+.amx-zw-next { position: absolute; top: 0; right: 0; bottom: 0; width: 26%; z-index: 4; pointer-events: none; background: color-mix(in srgb, var(--signal, #2c5e9f) 6%, transparent); }
+.amx-zw-region { position: absolute; z-index: 3; pointer-events: none; border-radius: 4px; box-shadow: 0 0 0 2px var(--signal, #2c5e9f); }

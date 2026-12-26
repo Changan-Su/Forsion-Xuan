@@ -21,7 +21,7 @@ export function phoneToolOn(id: ToolId, ui: BoardUi, pen: Parameters<typeof isAc
   return isActive(id, ui, pen) || (id === 'selection' && ui.tool === 'lasso')
 }
 
-export default function PhoneToolbar({ api, ui, refs, open, onToggle, onPen }: {
+export default function PhoneToolbar({ api, ui, refs, open, onToggle, onPen, extra }: {
   api: ExcalidrawImperativeAPI | null
   ui: BoardUi
   refs: ToolRefs
@@ -29,6 +29,8 @@ export default function PhoneToolbar({ api, ui, refs, open, onToggle, onPen }: {
   onToggle: (open: boolean) => void
   /** 「笔模式」开关(只在见过笔的设备上出) */
   onPen: () => void
+  /** 「⋯」里多出来的一颗(笔记本的放大书写)。 */
+  extra?: React.ReactNode
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -93,6 +95,7 @@ export default function PhoneToolbar({ api, ui, refs, open, onToggle, onPen }: {
       {open && (
         <div className="amx-phone-more" role="menu" aria-label={more}>
           {PHONE_MORE.map((id) => button(id, () => onToggle(false)))}
+          {extra && <span style={{ display: 'contents' }} onClick={() => onToggle(false)}>{extra}</span>}
           {ui.penDetected && (
               <button
                 type="button"

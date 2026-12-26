@@ -22,13 +22,15 @@ registerMessages({
 /** 笔盒里的三支色:黑、红、蓝(方案图 C)。 */
 export const PEN_COLORS = ['#1e1e1e', '#e03131', '#1971c2'] as const
 
-export default function PenBox({ api, root, ui, refs, dark, onPenOff }: {
+export default function PenBox({ api, root, ui, refs, dark, onPenOff, extra }: {
   api: ExcalidrawImperativeAPI
   root: HTMLElement
   ui: BoardUi
   refs: ToolRefs
   dark: boolean
   onPenOff: () => void
+  /** 接在套索后面的一颗(笔记本的放大书写)。 */
+  extra?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
   // 当前描边色:不在画布那片 BoardUi 里(画一笔每帧都来,这里只在值变时重渲)
@@ -60,6 +62,7 @@ export default function PenBox({ api, root, ui, refs, dark, onPenOff }: {
           onClick={() => api.setActiveTool({ type: 'lasso' } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0])}>
           <Lasso size={18} />
         </button>
+        {extra}
         {engine && ui.tool !== 'freedraw' && (
           <>
             <span className="amx-penbox-sep" aria-hidden />
