@@ -43,9 +43,11 @@ export interface BookHandle {
   press(e: { pointerId: number; pointerType: string; clientX: number; clientY: number }, more: boolean): void
   /** 正在翻:输入一律不收。 */
   busy(): boolean
+  /** 去邻页,或在末页后面加一页。已经在翻、或翻不了 = 什么都不做。 */
+  turn(to: -1 | 1 | 'add'): void
 }
 
-export function useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping }: {
+export function useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping, locked, onLeave }: {
   api: ExcalidrawImperativeAPI | null
   hostRef: RefObject<HTMLDivElement | null>
   root: Element | null
@@ -58,6 +60,10 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   /** 没选中东西、没在编辑:左右键归翻页。 */
   selectionFree: () => boolean
   isTyping: (t: EventTarget | null) => boolean
+  /** 别处(放大书写的格子)正写着一笔:翻不动。 */
+  locked: () => boolean
+  /** 要翻了,`view` 就是交给宿主的那个对象。 */
+  onLeave: (view: BookView) => void
 }): {
   handle: BookHandle
   /** 邻页。画在遮罩之后才看得见,所以由画布放进它那一层里。 */
@@ -152,7 +158,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
 
   const turn = useCallback((to: -1 | 1 | 'add', axis: 'x' | 'y' = 'x') => {
     const b = live.current.book
-    if (!api || !b || turning.current) return
+    if (!api || !b || turning.current || locked()) return
     if (to !== 'add' && (to < 0 ? b.index <= 0 : b.index >= b.count - 1)) return
     const st = api.getAppState()
     if (st.newElement || st.selectionElement || st.selectedElementsAreBeingDragged || st.resizingElement || st.isRotating) return
@@ -171,6 +177,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
     const far = travel(faceOf(delta), axis, z) / z
     const at = landing(faceOf(delta), size(), pads.current, z, delta > 0 ? 'left' : 'right', axis === 'y' && delta < 0)
     const view: BookView = { x: at.scrollX, y: at.scrollY, z: at.zoom, fit: 1 }
+    onLeave(view)
     const end: Camera = axis === 'x' ? { ...rest, scrollX: rest.scrollX - delta * far } : { ...rest, scrollY: rest.scrollY - delta * far }
     glideTo(end, { ms: TURN_MS, done: () => {
       place(api.getAppState())
@@ -179,7 +186,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       void new Promise<boolean | void>((answer) => answer(to === 'add' ? host?.onAdd(view) : host?.onTurn(delta, view)))
         .then((ok) => { if (ok === false) back(no) }, () => back(no))
     } })
-  }, [api, back, glideTo, hostRef, isTyping, pads, place, settle, size, travel])
+  }, [api, back, glideTo, hostRef, isTyping, locked, onLeave, pads, place, settle, size, travel])
 
   const hold = useCallback((view: View): Camera | null => {
     if (turning.current || deciding.current) return cameraOf(view)
@@ -204,7 +211,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   }, [api, has, pads, size])
 
   const startPress = useCallback<BookHandle['press']>((e, more) => {
-    if (!api || turning.current) return
+    if (!api || turning.current || locked()) return
     if (more) { // 第二根手指:捏合和两指平移不翻页
       press.current = null
       slide.current = null
@@ -218,7 +225,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       id: e.pointerId, from: { x: e.clientX, y: e.clientY }, at: { x: e.clientX, y: e.clientY, t: now }, v: 0, start,
       swipe: startSwipe(live.current.settings, size(), pads.current, minZoom.current, start), panned: false, off: 0,
     }
-  }, [api, minZoom, pads, place, size])
+  }, [api, locked, minZoom, pads, place, size])
 
   const on = !!book
   useEffect(() => {
@@ -243,7 +250,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       frame = requestAnimationFrame(() => {
         deciding.current = false
         if (turning.current || press.current) return
-        if (go) return turn(go)
+        if (go && !locked()) return turn(go)
         const at = cameraOf(api.getAppState())
         const rest = settle(at)
         const done = (): void => { if (!press.current && !turning.current) { slide.current = null; place(api.getAppState()) } }
@@ -261,7 +268,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       window.removeEventListener('pointerup', up, true)
       window.removeEventListener('pointercancel', up, true)
     }
-  }, [api, on, glideTo, has, place, settle, size, turn])
+  }, [api, on, glideTo, has, locked, place, settle, size, turn])
 
   // 滚轮:必须自己挂(React 的 wheel 是 passive 的,拦不住),而且要赶在引擎之前
   useEffect(() => {
@@ -275,7 +282,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
         return e.stopPropagation()
       }
       // 遮罩转投给画布的那一份(forwardWheel)不再算一次;浮层、面板里的滚轮是它们自己的
-      if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || !(el instanceof HTMLCanvasElement || el.classList.contains('amx-matte'))) return
+      if (el.closest('.amx-zw') || !e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || !(el instanceof HTMLCanvasElement || el.classList.contains('amx-matte'))) return
       const k = e.deltaMode === 1 ? 32 : 1
       const at = cameraOf(api.getAppState())
       const z = at.zoom
@@ -315,8 +322,8 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
   }, [api, on, hostRef, isTyping, selectionFree, turn])
 
   const handle = useRef<BookHandle>(null!)
-  handle.current ??= { hold: () => null, place: () => {}, press: () => {}, busy: () => turning.current }
-  Object.assign(handle.current, { hold, place, press: startPress })
+  handle.current ??= { hold: () => null, place: () => {}, press: () => {}, busy: () => turning.current, turn: () => {} }
+  Object.assign(handle.current, { hold, place, press: startPress, turn })
 
   const face = (delta: -1 | 1): React.ReactNode => {
     const f = delta < 0 ? book?.prev : book?.next

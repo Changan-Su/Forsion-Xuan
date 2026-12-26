@@ -1,4 +1,4 @@
-import type { CanvasProps } from './canvasTypes'
+import type { BookView, CanvasProps } from './canvasTypes'
 /** 真画布。这里是**唯一**碰白板引擎的地方,由 ExcalidrawEmbed 经 React.lazy 隔成独立 chunk ——
  *  不含画板的笔记一个字节都不加载。引擎本体走 forkRuntime(<script> 装自托管副本,连 CSS 一起,
  *  原因见那个文件);字体同样自托管(见 ExcalidrawEmbed)。
@@ -19,7 +19,7 @@ import { newBoardUi, sameBoardUi, type BoardUi } from './boardUi'
 import ViewIsland, { type ViewToggle } from './ViewIsland'
 import { useBoardGrid } from './useBoardGrid'
 import { installBoardRightPan } from './rightPan'
-import { ClipboardCopy, Eye, Grid3x3, ImageDown, Keyboard, Layers, Library, Magnet, Palette, Search } from 'lucide-react'
+import { ClipboardCopy, Eye, Grid3x3, ImageDown, Keyboard, Layers, Library, Magnet, Palette, ScanText, Search } from 'lucide-react'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ghostOnRemove, isContextMenu, isRadixPopper, retainBodyGhosts } from './menuMotion'
 import { setBoardSignalTheme } from './signal'
@@ -75,6 +75,9 @@ import { fitAgentWrite, sameCamera, type AgentViewState, type Area, type Camera 
 import { createSceneEmitter, elementsSignature } from './sceneEmit'
 import { forwardTouch, sceneRead } from './penInput'
 import { keepBoardPlace } from './boardPlace'
+import { ZoomWriter, zoomCarry } from './ZoomWriter'
+import type { ZoomRegion, ZoomSpot } from './zoomWrite'
+import { notePen, usePenSeen } from './penSeen'
 import { cssZoomOf } from './cssZoom'
 import { bookView } from './book'
 import { useBook, type BookHandle } from './useBook'
@@ -169,9 +172,12 @@ const PULL_ADD = 90
 /** 回弹 / 滑到新页的时长。 */
 const GLIDE_MS = 240
 
+/** 引擎那块画布的框。放大书写的面板占着宿主的底部,那一截不算画布。 */
+const canvasBox = (host: HTMLElement): DOMRect => (host.querySelector('.excalidraw') ?? host).getBoundingClientRect()
+
 /** 画布顶上和底下被工具岛、底栏盖住多高(画布 CSS px)。量不到(引擎界面还没画出来)的那一边 = null。 */
 function covered(host: HTMLElement, st: AppState): { top: number | null; bottom: number | null } {
-  const hb = host.getBoundingClientRect()
+  const hb = canvasBox(host)
   const k = hb.width ? st.width / hb.width : 1
   const rects = (sel: string): DOMRect[] => [...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
   const tops = rects('.App-menu_top > *').filter((r) => r.top < hb.top + hb.height / 2)
@@ -187,7 +193,7 @@ function covered(host: HTMLElement, st: AppState): { top: number | null; bottom:
 function placePill(host: HTMLElement): void {
   const pill = host.querySelector<HTMLElement>('.amx-pagepill')
   if (!pill) return
-  const hb = host.getBoundingClientRect()
+  const hb = canvasBox(host)
   const right = (sel: string): number => Math.max(0, ...[...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height).map((r) => r.right))
   const room = hb.left + hb.width / 2 - pill.offsetWidth / 2 - 12
   const mid = host.hasAttribute('data-touch-hint') || window.matchMedia('(pointer: coarse)').matches
@@ -566,6 +572,9 @@ export default function ExcalidrawCanvas({
     if (preference) writePenPref(preference)
   }, [api, initializedApi, phoneUi, ui.pen, ui.penDetected])
   const penBox = phoneUi && ui.pen && !ui.view
+  const penSeen = usePenSeen()
+  /** 放大书写:手机、平板一直有,电脑要用过手写笔。 */
+  const canZoomWrite = !!book && fullChrome && !ui.view && (phoneUi || penSeen || window.matchMedia('(pointer: coarse)').matches)
 
   // 选框色的深浅档(signal.ts:深色要补偿画布的反相滤镜)。只有白板视图报,Better PDF 批注面不报(见 signal.ts)
   useEffect(() => setBoardSignalTheme(theme), [theme])
@@ -712,12 +721,15 @@ export default function ExcalidrawCanvas({
 
   /** 笔记本的翻页(useBook);不是笔记本 = null。 */
   const bookHandle = useRef<BookHandle | null>(null)
+  /** 放大书写在页上的那个框,跟着画面走。 */
+  const zoomPlace = useRef<((st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => void) | null>(null)
   const layout = useCallback(
     (st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => {
       const matte = matteRef.current
       const grids = gridRefs.current.filter((g): g is HTMLDivElement => !!g)
       if (!matte || !grids.length) return
       bookHandle.current?.place(st)
+      zoomPlace.current?.(st)
       const z = st.zoom.value
       const paper = paperSize(settings)
       const vStep = settings.gridV * z
@@ -936,7 +948,65 @@ export default function ExcalidrawCanvas({
     const st = api?.getAppState()
     return !!st && !Object.keys(st.selectedElementIds).length && !st.editingTextElement && !st.newElement && !st.openPopup && !st.openMenu
   }, [api])
-  const { handle: bookParts, faces, pill } = useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping: isTextEntry })
+  // ── 放大书写(只在笔记本里)──
+  /** null = 关着。`from` = 从上一页带过来的位置。 */
+  const [zoomWrite, setZoomWrite] = useState<{ from: ZoomSpot | null } | null>(() => {
+    const from = paged && initialViewport ? zoomCarry.get(initialViewport as BookView) : undefined
+    return from ? { from } : null
+  })
+  const padWriting = useRef(false)
+  const zoomRegion = useRef<ZoomRegion | null>(null)
+  const zoomFrame = useRef<HTMLDivElement | null>(null)
+  /** 写满了要去下一页:那边从这里写起,不是从此刻的位置。 */
+  const zoomNext = useRef<ZoomSpot | null>(null)
+  const locked = useCallback(() => padWriting.current, [])
+  const onLeave = useCallback((view: BookView) => {
+    const r = zoomRegion.current
+    const at = zoomNext.current ?? (r && { x: r.x, y: r.y })
+    if (at) zoomCarry.set(view, at)
+  }, [])
+  const placeZoomFrame = useCallback((st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => {
+    const [el, r, z] = [zoomFrame.current, zoomRegion.current, st.zoom.value]
+    if (el && r) Object.assign(el.style, { left: `${(r.x + st.scrollX) * z}px`, top: `${(r.y + st.scrollY) * z}px`, width: `${r.w * z}px`, height: `${r.h * z}px` })
+  }, [])
+  zoomPlace.current = placeZoomFrame
+  const onRegion = useCallback((r: ZoomRegion) => {
+    zoomRegion.current = r
+    if (api) placeZoomFrame(api.getAppState())
+  }, [api, placeZoomFrame])
+  const revealing = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(revealing.current), [])
+  const reveal = useCallback((r: ZoomRegion, fit: boolean, tries = 30) => {
+    cancelAnimationFrame(revealing.current)
+    const host = hostRef.current
+    if (!api || !host || api.isDestroyed || bookHandle.current?.busy()) return
+    const st = api.getAppState()
+    // 面板刚开时引擎还不知道画布变矮了:等它的尺寸跟上,不然算出来的位置在底栏下面
+    const canvas = host.querySelector<HTMLElement>('.excalidraw')
+    if (tries > 0 && canvas && Math.abs(canvas.clientHeight - st.height) > 1) {
+      revealing.current = requestAnimationFrame(() => reveal(r, fit, tries - 1))
+      return
+    }
+    measurePads()
+    const p = pads.current
+    const page = paperSize(settings)
+    const z = fit ? pageZooms(settings, st, p)?.width ?? st.zoom.value : st.zoom.value
+    const [top, foot] = [(r.y + st.scrollY) * z, (r.y + r.h + st.scrollY) * z]
+    const want = foot > st.height - p.bottom ? (st.height - p.bottom) / z - r.y - r.h : top < p.top ? p.top / z - r.y : st.scrollY
+    const to = { zoom: z, scrollX: fit && page ? (st.width / z - page.w) / 2 : st.scrollX, scrollY: want }
+    const at = clampViewport(settings, { ...to, width: st.width, height: st.height }, null, { pads: p, minZoom: minZoom.current }) ?? to
+    if (sameCamera({ scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }, at)) return
+    glideTo(at)
+  }, [api, glideTo, measurePads, settings])
+  const nextPage = useCallback((at: ZoomSpot) => {
+    const b = bookRef.current
+    if (!b) return
+    zoomNext.current = at
+    bookHandle.current?.turn(b.index >= b.count - 1 ? 'add' : 1)
+    zoomNext.current = null
+  }, [])
+  const closeZoom = useCallback(() => { zoomRegion.current = null; setZoomWrite(null) }, [])
+  const { handle: bookParts, faces, pill } = useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping: isTextEntry, locked, onLeave })
   bookHandle.current = paged ? bookParts : null
   const clampRef = useRef(clampView)
   clampRef.current = clampView
@@ -1231,6 +1301,18 @@ export default function ExcalidrawCanvas({
     return installBoardRightPan(el, api, rightHeld)
   }, [api])
 
+  const zoomOn = canZoomWrite && !!zoomWrite
+  const toggleZoom = (): void => {
+    if (zoomOn) return closeZoom()
+    if (api && ui.tool !== 'freedraw' && ui.tool !== 'eraser') activateTool('freedraw', api, toolRefs)
+    setZoomWrite({ from: null })
+  }
+  const zoomButton = canZoomWrite && (
+    <button type="button" className="amx-tool" data-zoomwrite="" data-on={zoomOn || undefined} aria-pressed={zoomOn} title={t('xuanbook.zoom')} aria-label={t('xuanbook.zoom')} onClick={toggleZoom}>
+      <ScanText size={phoneUi ? 18 : 17} />
+    </button>
+  )
+
   return (
     // data-nc-caps:Android 原生外壳往这里写两颗顶部胶囊的宽(mobile/src/nativeChrome.ts),宽屏时白板顶上那一排要绕开它们(base.css)。
     // data-touch-hint:提示条此刻是「怎么平移画布」、而手上不是鼠标 → 换成触屏说法(amadeus-host.css)。
@@ -1242,12 +1324,15 @@ export default function ExcalidrawCanvas({
       data-phone={phoneUi || undefined}
       data-draws={!viewMode && !['selection', 'lasso', 'hand'].includes(ui.tool) || undefined}
       data-penbox={penBox || undefined}
+      data-zoomwrite={zoomOn || undefined}
       data-touch-hint={ui.idle && !mouse ? '' : undefined}
       style={{ '--amx-hint-pan': JSON.stringify(t('excalicanvas.panHintTouch')) } as React.CSSProperties}
       onFocusCapture={(e) => { boardFocus.current = e.target }}
       onBlurCapture={() => { boardFocus.current = null }}
       data-paper={settings.paper ? '' : undefined}
       onPointerDownCapture={(e) => {
+        if (e.pointerType === 'pen') notePen()
+        if ((e.target as Element).closest('.amx-zw')) return // 放大书写的格子自己收
         const m = e.pointerType === 'mouse'
         if (m !== mouse) setMouse(m)
         takeOver()
@@ -1262,7 +1347,7 @@ export default function ExcalidrawCanvas({
         }
         if (e.pointerType === 'touch') touches.current.add(e.pointerId)
       }}
-      onWheelCapture={takeOver}
+      onWheelCapture={(e) => { if (!(e.target as Element).closest('.amx-zw')) takeOver() }}
     >
       <Excalidraw
         onExcalidrawAPI={setApi}
@@ -1449,15 +1534,15 @@ export default function ExcalidrawCanvas({
         )}
       {/* 自建工具胶囊。塞进引擎那张已经定好位的 Island(`.App-toolbar`)里,它自己的按钮用 CSS 藏掉 ——
           定位/圆角/投影/HintViewer 全部白捡。引擎的工具栏为什么不能直接改:见 BoardToolbar.tsx。 */}
-      {toolbarAnchor && !embed && !phoneUi && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} />, toolbarAnchor)}
+      {toolbarAnchor && !embed && !phoneUi && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} trailing={zoomButton && <><span className="amx-toolbar-sep" aria-hidden />{zoomButton}</>} />, toolbarAnchor)}
       {/* 手机档:底部 8 格工具岛(方案手机 B) */}
       {toolbarAnchor && phoneUi &&
-        createPortal(<PhoneToolbar api={api} ui={ui} refs={toolRefs} open={phoneMore} onToggle={setPhoneMore} onPen={togglePen} />, toolbarAnchor)}
+        createPortal(<PhoneToolbar api={api} ui={ui} refs={toolRefs} open={phoneMore} onToggle={setPhoneMore} onPen={togglePen} extra={zoomButton} />, toolbarAnchor)}
       {/* 手机档:选中后贴底的属性抽屉、笔模式的侧边笔盒、页面「⋯」开的「画布与纸张」抽屉 */}
       {phoneUi && api && root && hostRef.current && shellEngine(api) && (
         <PhoneDrawer api={api} root={root as HTMLElement} host={hostRef.current} dark={theme === 'dark'} onSlot={setDrawerSlot} />
       )}
-      {penBox && api && root && <PenBox api={api} root={root as HTMLElement} ui={ui} refs={toolRefs} dark={theme === 'dark'} onPenOff={togglePen} />}
+      {penBox && api && root && <PenBox api={api} root={root as HTMLElement} ui={ui} refs={toolRefs} dark={theme === 'dark'} onPenOff={togglePen} extra={zoomButton} />}
 
       {toolbarAnchor && embed &&
         createPortal(<EmbedToolbar api={api} ui={ui} refs={toolRefs} open={embedMore} onToggle={() => setEmbedMore((v) => !v)} />, toolbarAnchor)}
@@ -1499,6 +1584,7 @@ export default function ExcalidrawCanvas({
               />
             ))}
             {faces}
+            {zoomOn && <div className="amx-zw-region" ref={(el) => { zoomFrame.current = el; if (el && api) placeZoomFrame(api.getAppState()) }} />}
             {/* 页带两端的「新建页面」。放在页外那圈余量里 —— 遮罩吃指针事件,所以它必须画在遮罩之后。 */}
             {canAdd && (
               <>
@@ -1523,6 +1609,13 @@ export default function ExcalidrawCanvas({
           </>,
           layerHost,
         )}
+      {zoomOn && api && (
+        <ZoomWriter
+          api={api} settings={settings} theme={theme} langCode={langCode} narrow={phoneUi}
+          tool={ui.tool === 'eraser' ? 'eraser' : 'freedraw'} start={zoomWrite.from} putInk={putInk}
+          onRegion={onRegion} reveal={reveal} onNextPage={nextPage} onClose={closeZoom} writing={padWriting}
+        />
+      )}
     </div>
   )
 }
