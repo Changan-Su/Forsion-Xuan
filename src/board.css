@@ -63,6 +63,7 @@
 .amx-boardhost .excalidraw .amx-pagepill button:disabled svg { opacity: 0.35; }
 .amx-boardhost .excalidraw .amx-pagepill button:not(:disabled):hover { background-image: linear-gradient(var(--button-hover-bg, rgba(127, 127, 127, 0.12)) 0 0); }
 .amx-boardhost .excalidraw .amx-pagepill[data-mid] { inset-inline-end: auto; left: 50%; transform: translateX(-50%); }
+.amx-boardhost .excalidraw .amx-pagepill[data-up] { bottom: calc(var(--amx-foot, 52px) + 8px); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill { inset-inline-end: auto; left: 50%; transform: translateX(-50%); bottom: calc(var(--amx-foot, 64px) + 8px); box-shadow: var(--shadow-island); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill :is(button, .amx-pagepill-n) { background-color: transparent; }
 /* 左右排布时按钮立起来:横躺着要占掉一大条页外空间,竖起来只占十几像素,正好塞进页间的余量。

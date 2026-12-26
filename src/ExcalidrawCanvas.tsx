@@ -182,7 +182,8 @@ function covered(host: HTMLElement, st: AppState): { top: number | null; bottom:
   }
 }
 
-/** 页码岛:手机上在工具岛上面居中;触屏上底下中间有空就居中(右下角是写字时手掌搁的地方);别处在右下角。 */
+/** 页码岛:手机上在工具岛上面居中;触屏上底下中间有空就居中(右下角是写字时手掌搁的地方);别处在右下角。
+ *  画布窄到右下角会压住左下那排按钮时,抬到那排按钮上面。 */
 function placePill(host: HTMLElement): void {
   const pill = host.querySelector<HTMLElement>('.amx-pagepill')
   if (!pill) return
@@ -193,6 +194,13 @@ function placePill(host: HTMLElement): void {
   pill.toggleAttribute('data-mid', mid && right('.undo-redo-buttons, .amx-viewisle') < room)
   const bar = host.querySelector('.App-bottom-bar .App-toolbar')?.getBoundingClientRect()
   if (bar?.height) pill.style.setProperty('--amx-foot', `${hb.bottom - bar.top}px`)
+  pill.removeAttribute('data-up')
+  if (bar?.height || pill.hasAttribute('data-mid')) return
+  const own = pill.getBoundingClientRect()
+  const under = [...host.querySelectorAll('.layer-ui__wrapper__footer-left button')].map((e) => e.getBoundingClientRect()).filter((r) => r.height && r.left < own.right + 8 && r.right > own.left - 8)
+  if (!under.length) return
+  pill.style.setProperty('--amx-foot', `${hb.bottom - Math.min(...under.map((r) => r.top))}px`)
+  pill.setAttribute('data-up', '')
 }
 
 /** 画布上没被浮动的工具岛 / 汉堡菜单 / 侧栏钮 / 底栏盖住的那块(画布 CSS px)。拿不到尺寸 = null。
@@ -774,11 +782,11 @@ export default function ExcalidrawCanvas({
     const host = hostRef.current
     if (!api || !host?.offsetWidth) return
     const st = api.getAppState()
+    if (paged) placePill(host) // 先摆好再量:页码岛自己也算被盖住的那一截
     const { top, bottom } = covered(host, st)
     const band = preview || viewMode || paged ? 0 : ADD_BAND // 只读和笔记本里没有「新建页面」
     const side = pageSide(st.width)
     const [t, b] = [(top ?? 0) + 8, (bottom ?? 0) + 8]
-    if (paged) placePill(host)
     pads.current = settings.flow === 'h' ? { top: t, bottom: b, left: Math.max(side, band), right: Math.max(side, band) } : { top: t + band, bottom: b + band, left: side, right: side }
     minZoom.current = preview || embed ? 0 : pageZooms(settings, st, pads.current)?.page ?? 0
   }, [api, settings, preview, viewMode, embed, paged])

@@ -269,11 +269,31 @@ async function mouse(t) {
   check(t.name('choosing one changes this page only'), await page.evaluate(() => window.__book.pages.map((p) => p.settings.pattern).join()) === 'cornell,')
 }
 
+/** The page pill against the buttons in the bottom left, as the notebook's column gets narrower. */
+async function narrow(t) {
+  const { page } = t
+  for (const width of [900, 510, 480, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await t.open(3)
+    const seen = await page.evaluate(() => {
+      const pill = document.querySelector('.amx-pagepill').getBoundingClientRect()
+      const buttons = [...document.querySelectorAll('.layer-ui__wrapper__footer-left button')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
+      return {
+        buttons: buttons.length,
+        covered: buttons.filter((r) => r.left < pill.right && r.right > pill.left && r.top < pill.bottom && r.bottom > pill.top).length,
+        inside: pill.left >= 0 && pill.right <= innerWidth && pill.bottom <= innerHeight,
+      }
+    })
+    check(t.name(`at ${width}px the page pill covers no button`), seen.buttons > 0 && !seen.covered && seen.inside, JSON.stringify(seen))
+  }
+}
+
 async function main() {
   await Promise.all([
     device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await pill(t); await fingers(t) }),
     device('tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, async (t) => { await pill(t); await fingers(t) }),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => { await pill(t); await mouse(t) }),
+    device('narrow window', {}, { width: 480, height: 820 }, narrow),
   ])
   const bad = results.filter((ok) => !ok).length
   console.log(bad ? `${bad} of ${results.length} failed` : `${results.length} checks passed`)
