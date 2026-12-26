@@ -16,6 +16,19 @@ export interface PageImageOptions {
 /** 笔迹有粗细,会超出引擎按点算的框:导出时四周多留这么多(场景像素)。 */
 const BLEED = 40
 
+/** 框名字画在框上方,引擎(FRAME_STYLE)给每行 17.5(字号 14 × 行高 1.25),离框 3。取整留一点余量。 */
+const frameNameHeight = (frames: readonly ExcalidrawElement[]): number => {
+  const lines = frames.map((f) => ((f as { name?: string | null }).name ?? '').split(/\r\n?|\n/).length)
+  return lines.length ? 4 + 18 * Math.max(...lines) : 0
+}
+
+/** 看不见的一小块。引擎按「不在框里的元素 + 框名字」的左上角定导出图的原点;把它放在不比那更靠右下的地方,原点就由它定。
+ *  框里的元素不算进来:它们伸出框的部分会被裁掉,算进来只会撑大画布,伸得太远时整张图是空白。 */
+const cornerAt = (x: number, y: number) => ({
+  id: 'page-image-corner', type: 'rectangle', x, y, width: 1, height: 1, angle: 0, strokeColor: 'transparent', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid',
+  roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false,
+})
+
 /** 不是纸张白板 → null。空白页也出图(只有底色和线)。 */
 export async function pageImage(scene: SceneLike, settings: BoardSettings, opts: PageImageOptions): Promise<Blob | null> {
   const page = paperSize(settings)
@@ -40,9 +53,13 @@ export async function pageImage(scene: SceneLike, settings: BoardSettings, opts:
   if (seen.length) {
     const words = seen.filter((e) => e.type === 'text') as unknown as { originalText?: string; text?: string; fontSize?: number; fontFamily?: number }[]
     if (words.length) await createLibEngine().ensureFonts(words.map((e) => ({ text: String(e.originalText ?? e.text ?? ''), fontSize: e.fontSize ?? 20, fontFamily: e.fontFamily })))
-    const [minX, minY] = getCommonBounds(seen)
+    // 标记框引擎不画,框里的元素照常算
+    const frames = seen.filter((e) => (e.type === 'frame' || e.type === 'magicframe') && (e as { frameRole?: string | null }).frameRole !== 'marker')
+    const framed = new Set<string | null>(frames.map((f) => f.id))
+    const [minX, top] = getCommonBounds(seen.filter((e) => !framed.has(e.frameId)))
+    const minY = top - frameNameHeight(frames)
     const ink = await libOf().exportToCanvas({
-      elements: seen,
+      elements: [...seen, cornerAt(minX, minY)],
       files: (scene as { files?: unknown }).files ?? null,
       exportPadding: BLEED,
       appState: { exportBackground: false, viewBackgroundColor: 'transparent', exportWithDarkMode: false },

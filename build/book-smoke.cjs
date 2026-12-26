@@ -529,12 +529,48 @@ async function zoomSafety(t) {
   }
 }
 
+/** Where a page's picture puts things, measured on a block outside every frame. */
+async function picture(t) {
+  const { page } = t
+  const block = (id, x, y, more) => ({ ...INK, type: 'rectangle', id, x, y, width: 60, height: 40, strokeColor: '#000000', backgroundColor: '#000000', versionNonce: 1, ...more })
+  const frame = (name = 'Frame') => ({ ...block('frame', 200, 100), type: 'frame', width: 300, height: 200, strokeColor: '#bbbbbb', backgroundColor: 'transparent', name })
+  const INSIDE = { frameId: 'frame' }
+  const mark = block('mark', 500, 700)
+  const shot = (elements, dots) => page.evaluate(async ([scene, around, dots]) => {
+    const settings = { gridH: 0, gridV: 0, paper: 'A4', landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0, pattern: null }
+    const pic = await createImageBitmap(await window.__xuan.pages.image(scene, settings, { width: 794 }))
+    const canvas = document.createElement('canvas')
+    canvas.width = pic.width
+    canvas.height = pic.height
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(pic, 0, 0)
+    // Only around the block, so a frame's outline and name stay out of it
+    const [x0, y0] = around
+    const { data, width, height } = ctx.getImageData(x0, y0, 180, 160)
+    let [x, y] = [Infinity, Infinity]
+    for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) if (data[4 * (j * width + i)] < 80) { x = Math.min(x, i); y = Math.min(y, j) }
+    return { x: x + x0, y: y + y0, dots: dots.map(([a, b]) => ctx.getImageData(a, b, 1, 1).data[0] < 80) }
+  }, [scene(elements), [mark.x - 60, mark.y - 60], dots])
+  /** `inside` / `outside`: a spot of the framed block that shows, and one the frame clips away. */
+  const placed = async (name, elements, inside, outside) => {
+    const at = await shot(elements, inside ? [inside, outside] : [])
+    check(t.name(name), Math.abs(at.x - mark.x) <= 2 && Math.abs(at.y - mark.y) <= 2 && (!inside || (at.dots[0] && !at.dots[1])), `${JSON.stringify(at)}, wanted ${mark.x},${mark.y}`)
+  }
+  await placed('a page without a frame is in place', [mark])
+  await placed('with a frame at the top', [frame(), mark])
+  await placed('with a two-line frame name at the top', [frame('A\nB'), mark])
+  await placed('with something sticking out of a frame on the left', [frame(), block('child', 160, 200, INSIDE), mark], [210, 220], [180, 220])
+  await placed('with something sticking out of a frame at the top', [frame(), block('child', 300, 80, INSIDE), mark], [330, 110], [350, 90])
+  await placed('with something reaching very far out of a frame', [frame(), block('child', -100000, 150, { ...INSIDE, width: 100250 }), mark], [225, 170], [100, 170])
+}
+
 async function main() {
   await Promise.all([
     device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await pill(t); await fingers(t) }),
     device('tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, async (t) => { await pill(t); await fingers(t) }),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => { await pill(t); await mouse(t) }),
     device('narrow window', {}, { width: 480, height: 820 }, narrow),
+    device('page picture', {}, { width: 1280, height: 820 }, picture),
   ])
   // In two halves: with every browser open at once the wheel checks see their notches arrive too far apart
   await Promise.all([

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Page pictures from `pages.image` no longer shift when a frame is the topmost thing on the page, or when something sticks out of a frame at the top or left.
+- 框在页面最上方，或框里的东西伸出框的上边、左边时，`pages.image` 出的整页图不再整体偏移。
+
 ## 0.2.7
 
 - Notebook pages have zoom writing: a large pad at the bottom where you write a small part of the page. It moves on as you reach the right, "New line" goes down one ruled line, and a full page continues on the next. On a computer the button appears once a pen has been used.
