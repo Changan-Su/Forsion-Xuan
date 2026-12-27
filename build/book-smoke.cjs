@@ -276,20 +276,235 @@ async function mouse(t) {
 /** The page pill against the buttons in the bottom left, as the notebook's column gets narrower. */
 async function narrow(t) {
   const { page } = t
-  for (const width of [900, 510, 480, 390]) {
+  const layout = { left: ['hand', 'lock'], mid: ['selection', 'shape', 'line', 'freedraw', 'highlighter', 'text', 'eraser'], right: ['laser', 'frame'] }
+  const expected = [...layout.left, ...layout.mid, ...layout.right]
+  await page.evaluate((value) => localStorage.setItem('amx.boardToolbar', JSON.stringify(value)), layout)
+  const toolbarGeometry = () => page.evaluate(() => {
+    const host = document.querySelector('.amx-boardhost').getBoundingClientRect()
+    const bar = document.querySelector('.amx-toolbar:not(.amx-toolbar-measure)')
+    const buttons = [...bar.querySelectorAll(':scope > .amx-toolbar-seg > button.amx-tool, :scope > button.amx-tool')]
+    const rects = buttons.map((button) => { const r = button.getBoundingClientRect(); return { button, r: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } } })
+    const complete = rects.every(({ r }) => r.left >= host.left - 0.5 && r.right <= host.right + 0.5 && r.top >= host.top - 0.5 && r.bottom <= host.bottom + 0.5)
+    const overlap = rects.some(({ r }, i) => rects.slice(i + 1).some(({ r: q }) => r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5))
+    const hits = rects.every(({ button, r }) => { const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit === button || button.contains(hit) })
+    return { narrow: document.querySelector('.amx-boardhost').hasAttribute('data-toolbar-narrow'), complete, overlap, hits, visible: buttons.map((button) => button.dataset.tool || (button.hasAttribute('data-zoomwrite') ? 'zoomwrite' : button.hasAttribute('data-more') ? 'more' : '')) }
+  })
+  const waitToolbar = async (width) => page.waitForFunction((w) => {
+    const host = document.querySelector('.amx-boardhost')
+    const bar = document.querySelector('.amx-toolbar:not(.amx-toolbar-measure)')
+    if (!host || !bar || Math.abs(host.clientWidth - w) > 1) return false
+    const state = `${host.hasAttribute('data-toolbar-narrow')}:${bar.getBoundingClientRect().width}`
+    const previous = window.__toolbarStable
+    window.__toolbarStable = { width: w, state }
+    return previous?.width === w && previous.state === state
+  }, width, { timeout: 5000 })
+  const waitPanel = async (open) => page.waitForFunction((want) => !!document.querySelector('.amx-board-more') === want, open, { timeout: 5000 })
+  const expectedToolbar = () => page.evaluate(() => {
+    const host = document.querySelector('.amx-boardhost')
+    const bar = document.querySelector('.amx-toolbar:not(.amx-toolbar-measure)')
+    const all = ['hand', 'lock', 'selection', 'shape', 'line', 'freedraw', 'highlighter', 'text', 'eraser', 'laser', 'frame']
+    const hasZoom = !!bar?.querySelector('[data-zoomwrite]')
+    if (!host?.hasAttribute('data-toolbar-narrow')) return [...all, ...(hasZoom ? ['zoomwrite'] : [])]
+    const menu = bar?.closest('.App-menu_top')
+    const hr = host.getBoundingClientRect()
+    const left = menu?.querySelector(':scope > .App-menu_top__left')?.getBoundingClientRect()
+    const right = menu?.querySelector(':scope > .layer-ui__wrapper__top-right, :scope > .mobile-misc-tools-container')?.getBoundingClientRect()
+    const available = host.clientWidth - (left ? Math.max(0, left.right - hr.left) : 0) - (right?.width ? Math.max(0, hr.right - right.left) : 0)
+    const current = [...bar.querySelectorAll('[data-tool][aria-pressed="true"]')].map((button) => button.dataset.tool).find((id) => id !== 'lock') || 'selection'
+    const visible = new Set(['selection', 'hand', 'freedraw', 'eraser', current])
+    const width = (set) => {
+      const buttons = set.size + 1 + (hasZoom ? 1 : 0)
+      const separators = 1 + (hasZoom ? 1 : 0)
+      return buttons * 36 + separators * 11 + (buttons + separators - 1) * 2
+    }
+    for (const id of all) {
+      if (visible.has(id)) continue
+      const next = new Set(visible)
+      next.add(id)
+      if (width(next) > available) break
+      visible.add(id)
+    }
+    return [...all.filter((id) => visible.has(id)), ...(hasZoom ? ['zoomwrite'] : []), 'more']
+  })
+  for (const width of [900, 640, 510, 480, 390]) {
     await page.setViewportSize({ width, height: 820 })
     await t.open(3)
-    const seen = await page.evaluate(() => {
-      const pill = document.querySelector('.amx-pagepill').getBoundingClientRect()
-      const buttons = [...document.querySelectorAll('.layer-ui__wrapper__footer-left button')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
-      return {
-        buttons: buttons.length,
-        covered: buttons.filter((r) => r.left < pill.right && r.right > pill.left && r.top < pill.bottom && r.bottom > pill.top).length,
-        inside: pill.left >= 0 && pill.right <= innerWidth && pill.bottom <= innerHeight,
+    if (width !== 640) {
+      const seen = await page.evaluate(() => {
+        const pill = document.querySelector('.amx-pagepill').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.layer-ui__wrapper__footer-left button')].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
+        return {
+          buttons: buttons.length,
+          covered: buttons.filter((r) => r.left < pill.right && r.right > pill.left && r.top < pill.bottom && r.bottom > pill.top).length,
+          inside: pill.left >= 0 && pill.right <= innerWidth && pill.bottom <= innerHeight,
+        }
+      })
+      check(t.name(`at ${width}px the page pill covers no button`), seen.buttons > 0 && !seen.covered && seen.inside, JSON.stringify(seen))
+    }
+    const zoomBefore = await page.locator('.amx-tool[data-zoomwrite]').count()
+    await page.locator('.amx-pagepill-n').dispatchEvent('pointerdown', { pointerType: 'pen', pointerId: 9, bubbles: true })
+    await waitToolbar(width)
+    if (width === 900) check(t.name('Zoom writing appears once a pen has been used'), zoomBefore === 0 && await page.locator('.amx-tool[data-zoomwrite]').count() === 1)
+    const toolbarSeen = await toolbarGeometry()
+    const expectedVisible = await expectedToolbar()
+    check(t.name(`at ${width}px every visible toolbar button is inside and hittable`), toolbarSeen.complete && !toolbarSeen.overlap && toolbarSeen.hits, JSON.stringify({ ...toolbarSeen, width }))
+    check(t.name(`at ${width}px the visible toolbar list follows the saved prefix`), toolbarSeen.visible.join(',') === expectedVisible.join(','), JSON.stringify({ actual: toolbarSeen.visible, expected: expectedVisible }))
+    check(t.name(`at ${width}px the stored toolbar order is unchanged`), await page.evaluate(() => localStorage.getItem('amx.boardToolbar')) === JSON.stringify(layout), JSON.stringify(layout))
+    if (width < 640) {
+      const more = page.locator('.amx-tool[data-more]')
+      const moreCount = await more.count()
+      check(t.name(`at ${width}px the narrow toolbar has More tools`), moreCount === 1 && await more.getAttribute('aria-expanded') === 'false')
+      if (moreCount !== 1) continue
+      await more.click()
+      await waitPanel(true)
+      const panel = page.locator('.amx-board-more')
+      const panelSeen = await panel.evaluate((el) => { const r = el.getBoundingClientRect(); const host = el.closest('.amx-boardhost').getBoundingClientRect(); return { inside: r.left >= host.left && r.right <= host.right && r.top >= host.top && r.bottom <= host.bottom, count: el.querySelectorAll('[data-more-tool]').length } })
+      check(t.name(`at ${width}px More tools opens inside the board`), panelSeen.inside && panelSeen.count > 0, JSON.stringify(panelSeen))
+      if (width === 510) {
+        await page.mouse.click(2, 400)
+        await waitPanel(false)
+        check(t.name('clicking outside the board toolbar closes More tools'), !(await page.locator('.amx-board-more').count()), String(width))
+        await more.click()
+        await waitPanel(true)
       }
-    })
-    check(t.name(`at ${width}px the page pill covers no button`), seen.buttons > 0 && !seen.covered && seen.inside, JSON.stringify(seen))
+      if (width === 390 && await page.locator('.amx-board-more [data-more-tool="lock"]').count()) {
+        await page.locator('.amx-board-more [data-more-tool="lock"]').click()
+        await waitPanel(false)
+        await page.waitForFunction(() => document.activeElement?.matches('.amx-tool[data-more]'), null, { timeout: 5000 })
+        check(t.name('choosing a hidden lock closes More tools and focuses More tools'), await page.locator('.amx-tool[data-more]').evaluate((el) => document.activeElement === el), String(width))
+        await more.click()
+        await waitPanel(true)
+      }
+      const chosen = page.locator('.amx-board-more [data-more-tool]:not([data-more-tool="lock"])').first()
+      const chosenId = await chosen.getAttribute('data-more-tool')
+      if (width === 480) {
+        await chosen.click()
+        await waitPanel(false)
+        await page.waitForFunction((id) => document.activeElement?.matches(`[data-tool="${id}"]`), chosenId, { timeout: 5000 })
+        check(t.name('a tool chosen from More tools becomes visible, active, and focused'), await page.locator(`.amx-toolbar:not(.amx-toolbar-measure) [data-tool="${chosenId}"]`).getAttribute('aria-pressed') === 'true' && await page.evaluate((id) => document.activeElement?.matches(`[data-tool="${id}"]`), chosenId), chosenId)
+      } else {
+        await page.keyboard.press('Escape')
+        await waitPanel(false)
+        await page.waitForFunction(() => document.activeElement?.matches('.amx-tool[data-more]'), null, { timeout: 5000 })
+        check(t.name(`at ${width}px Escape closes More tools and focuses its button`), await page.locator('.amx-tool[data-more]').evaluate((el) => document.activeElement === el), String(width))
+      }
+    } else {
+      check(t.name(`at ${width}px the full toolbar has no More tools`), await page.locator('.amx-tool[data-more]').count() === 0 && !toolbarSeen.narrow)
+    }
+    if (width === 480) {
+      await page.locator('.amx-tool[data-zoomwrite]').click()
+      await page.locator('.amx-zw').waitFor()
+      check(t.name('Zoom writing opens from the visible narrow toolbar'), await page.locator('.amx-zw').count() === 1)
+      await page.locator('[data-zoom=close]').click()
+      await page.waitForFunction(() => !document.querySelector('.amx-zw'), null, { timeout: 5000 })
+    }
   }
+  await page.setViewportSize({ width: 900, height: 820 })
+  await t.open(3)
+  await page.locator('.amx-pagepill-n').dispatchEvent('pointerdown', { pointerType: 'pen', pointerId: 9, bubbles: true })
+  await waitToolbar(900)
+  const restored = await toolbarGeometry()
+  check(t.name('restoring a wide window returns the original toolbar'), !restored.narrow && restored.visible.slice(0, -1).join(',') === expected.join(',') && restored.visible.at(-1) === 'zoomwrite', JSON.stringify(restored.visible))
+
+  const dragToolbarButton = async (fromId, toId) => {
+    const from = await page.locator(`.amx-toolbar:not(.amx-toolbar-measure) [data-tool="${fromId}"]`).boundingBox()
+    const to = await page.locator(`.amx-toolbar:not(.amx-toolbar-measure) [data-tool="${toId}"]`).boundingBox()
+    if (!from || !to) return false
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 })
+    await page.mouse.up()
+    return true
+  }
+  const wideOrderBefore = await page.evaluate(() => localStorage.getItem('amx.boardToolbar'))
+  await dragToolbarButton('hand', 'selection')
+  await page.waitForFunction((before) => localStorage.getItem('amx.boardToolbar') !== before, wideOrderBefore, { timeout: 5000 })
+  check(t.name('dragging in the wide toolbar changes the saved order'), await page.evaluate((before) => localStorage.getItem('amx.boardToolbar') !== before, wideOrderBefore))
+  await page.evaluate((value) => {
+    const text = JSON.stringify(value)
+    localStorage.setItem('amx.boardToolbar', text)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'amx.boardToolbar', newValue: text }))
+  }, layout)
+  await page.waitForFunction((text) => localStorage.getItem('amx.boardToolbar') === text, JSON.stringify(layout), { timeout: 5000 })
+
+  await page.setViewportSize({ width: 480, height: 820 })
+  await waitToolbar(480)
+  const narrowOrderBefore = await page.evaluate(() => localStorage.getItem('amx.boardToolbar'))
+  await dragToolbarButton('hand', 'selection')
+  await page.waitForFunction((before) => localStorage.getItem('amx.boardToolbar') === before, narrowOrderBefore, { timeout: 5000 })
+  check(t.name('dragging in the narrow toolbar does not change the saved order'), await page.evaluate((before) => localStorage.getItem('amx.boardToolbar') === before, narrowOrderBefore))
+
+  const jitter = async (label) => {
+    let low = 390
+    let high = 900
+    await page.setViewportSize({ width: low, height: 820 })
+    await waitToolbar(low)
+    await page.setViewportSize({ width: high, height: 820 })
+    await waitToolbar(high)
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2)
+      await page.setViewportSize({ width: mid, height: 820 })
+      await waitToolbar(mid)
+      if (await page.locator('.amx-boardhost').getAttribute('data-toolbar-narrow') !== null) low = mid
+      else high = mid
+    }
+    // Arrive from the narrow side and start 10px below the edge: the way back to wide needs 8px more room than the way in.
+    const start = high - 10
+    await page.setViewportSize({ width: 390, height: 820 })
+    await waitToolbar(390)
+    await page.setViewportSize({ width: start, height: 820 })
+    await waitToolbar(start)
+    await page.evaluate(() => {
+      const host = document.querySelector('.amx-boardhost')
+      const trace = { count: 0, changes: [], pending: false }
+      trace.observer = new MutationObserver((records) => {
+        for (const _ of records) {
+          trace.count++
+          trace.changes.push(host.clientWidth)
+        }
+        trace.pending = true
+        requestAnimationFrame(() => { trace.pending = false })
+      })
+      trace.observer.observe(host, { attributes: true, attributeFilter: ['data-toolbar-narrow'], attributeOldValue: true })
+      window.__toolbarNarrowTrace = trace
+    })
+    for (let width = start + 1; width <= start + 20; width++) {
+      await page.setViewportSize({ width, height: 820 })
+      await waitToolbar(width)
+      await page.waitForFunction(() => !window.__toolbarNarrowTrace.pending, null, { timeout: 5000 })
+    }
+    for (let width = start + 19; width >= start; width--) {
+      await page.setViewportSize({ width, height: 820 })
+      await waitToolbar(width)
+      await page.waitForFunction(() => !window.__toolbarNarrowTrace.pending, null, { timeout: 5000 })
+    }
+    const trace = await page.evaluate(() => {
+      const t = window.__toolbarNarrowTrace
+      const perWidth = t.changes.reduce((map, width) => { map[width] = (map[width] || 0) + 1; return map }, {})
+      t.observer.disconnect()
+      return { count: t.count, changes: t.changes, maxPerWidth: Math.max(0, ...Object.values(perWidth)) }
+    })
+    check(t.name(`${label} narrow-mode changes only at the two crossings`), trace.count === 2 && trace.maxPerWidth <= 1, JSON.stringify(trace))
+  }
+  await jitter('notebook')
+
+  await page.setViewportSize({ width: 480, height: 820 })
+  await t.open(3)
+  await page.locator('.amx-pagepill-n').dispatchEvent('pointerdown', { pointerType: 'pen', pointerId: 9, bubbles: true })
+  await waitToolbar(480)
+  await page.evaluate(() => { window.__toolbarCanvas = document.querySelector('.excalidraw canvas.interactive') || document.querySelector('.excalidraw canvas') })
+  await page.setViewportSize({ width: 900, height: 820 })
+  await waitToolbar(900)
+  check(t.name('narrow to wide updates the toolbar without remounting the canvas'), await page.evaluate(() => !document.querySelector('.amx-boardhost').hasAttribute('data-toolbar-narrow') && window.__toolbarCanvas === (document.querySelector('.excalidraw canvas.interactive') || document.querySelector('.excalidraw canvas'))))
+
+  await t.h.mountCanvas(scene([strokes(0)[0]]), {})
+  await page.waitForFunction(() => !document.querySelector('.amx-tool[data-zoomwrite]'), null, { timeout: 5000 })
+  const paperToolbar = await toolbarGeometry()
+  check(t.name('leaving the notebook removes Zoom writing and recomputes narrow layout'), !paperToolbar.visible.includes('zoomwrite') && paperToolbar.visible.join(',') === (await expectedToolbar()).join(','), JSON.stringify(paperToolbar.visible))
+  await t.open(3)
+  await page.locator('.amx-pagepill-n').dispatchEvent('pointerdown', { pointerType: 'pen', pointerId: 9, bubbles: true })
+  await waitToolbar(900)
+  check(t.name('returning to the notebook restores Zoom writing'), await page.locator('.amx-tool[data-zoomwrite]').count() === 1)
 }
 
 /** Zoom writing: the enlarged pad under the page. */

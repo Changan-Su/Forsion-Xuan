@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.8
 
 - Page pictures from `pages.image` no longer shift when a frame is the topmost thing on the page, or when something sticks out of a frame at the top or left.
 - 框在页面最上方，或框里的东西伸出框的上边、左边时，`pages.image` 出的整页图不再整体偏移。
+- Desktop whiteboards keep every toolbar button inside a narrow host. Overflow tools are available from "More tools", while the active tool and "Zoom writing" stay visible.
+- 窄窗口的桌面白板会把工具条中放不下的工具收进「更多工具」，当前工具和「放大书写」仍留在外面。
 
 ## 0.2.7
 

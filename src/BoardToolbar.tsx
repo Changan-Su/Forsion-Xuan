@@ -15,11 +15,12 @@
  *  ⚠️ 数字键必须在 **window 捕获阶段**截下(见 ExcalidrawCanvas 的 useDigitKeys):引擎自己也绑了
  *     1..0,不 stopImmediatePropagation 就会两边都动,表现是「按 2 跳到别的工具」。
  */
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowRight,
   Circle,
   Diamond,
+  Ellipsis,
   Eraser,
   Frame,
   Hand,
@@ -65,6 +66,7 @@ registerMessages({
   'boardtoolbar.toolEraser': { zh: '橡皮', en: 'Eraser' },
   'boardtoolbar.toolFrame': { zh: '画框', en: 'Frame' },
   'boardtoolbar.toolLaser': { zh: '激光笔', en: 'Laser pointer' },
+  'boardtoolbar.more': { zh: '更多工具', en: 'More tools' },
 })
 
 /** 合并按钮的成员。用户选的语义是「记忆最近用过的那个 + 数字键不循环」——
@@ -198,6 +200,34 @@ export function isActive(id: ToolId, ui: BoardUi, pen: PenState): boolean {
 }
 
 const SEGS: Segment[] = ['left', 'mid', 'right']
+const NARROW_PINNED: readonly ToolId[] = ['selection', 'hand', 'freedraw', 'eraser']
+const NARROW_HYSTERESIS = 8
+
+// Only the toolbar whose menu owns the open panel may consume its Escape key.
+// A page can contain more than one board, so document-level listeners need an owner.
+const openMoreRoots = new Set<HTMLElement>()
+let openMoreOwner: HTMLElement | null = null
+
+function currentToolId(ui: BoardUi, pen: PenState): ToolId | null {
+  if (ui.tool === 'lasso') return 'selection'
+  if ((SHAPE_MEMBERS as readonly string[]).includes(ui.tool)) return 'shape'
+  if ((LINE_MEMBERS as readonly string[]).includes(ui.tool)) return 'line'
+  if (ui.tool === 'freedraw' && pen.active === 'highlighter') return 'highlighter'
+  return (['lock', 'hand', 'selection', 'shape', 'line', 'freedraw', 'highlighter', 'text', 'eraser', 'frame', 'laser'] as readonly string[]).includes(ui.tool)
+    ? ui.tool as ToolId
+    : null
+}
+
+/** Narrow mode keeps the same 36px cells. Segment dividers are hidden there, so the visible set can keep the active tool at 390px. */
+function narrowWidth(visible: Set<ToolId>, hasTrailing: boolean): number {
+  const buttons = visible.size + 1 + (hasTrailing ? 1 : 0) // visible tools + More + zoom writing
+  const separators = 1 + (hasTrailing ? 1 : 0) // More + zoom writing
+  return buttons * 36 + separators * 11 + (buttons + separators - 1) * 2
+}
+
+function allTools(layout: ToolbarLayout): ToolId[] {
+  return SEGS.flatMap((seg) => layout[seg])
+}
 
 /** 选中底滑块的落点。每次渲染后量一次当前工具那颗按钮(锁除外),只在位置真变了才写,
  *  按两条边(left / right)定位 —— 别改成 width:三者同时有值时 right 被忽略,后沿就不动了。
@@ -260,6 +290,8 @@ export default function BoardToolbar({
   ui,
   refs,
   trailing,
+  hostRef,
+  measureTrailing = false,
   reorder = true,
 }: {
   api: ExcalidrawImperativeAPI | null
@@ -267,6 +299,10 @@ export default function BoardToolbar({
   refs: ToolRefs
   /** 接在三段后面、同一条里的附加件(嵌入外壳的「⋯」,见 EmbedToolbar)。不属于任何段,不参与拖动排序。 */
   trailing?: React.ReactNode
+  /** 桌面白板宿主。窄档按它的实际宽度收纳工具，不读取浏览器窗口宽度。 */
+  hostRef?: React.RefObject<HTMLElement | null>
+  /** `trailing` 是否包含放大书写按钮，供窄档测量完整布局。 */
+  measureTrailing?: boolean
   /** false = 不能拖动排序(点按照旧)。嵌入外壳的展开态传 false:窄卡片里这条会折行,落点只按 x 算会掉进上一行的段,
    *  而顺序是全局的(toolbarOrder),排错了整页白板的数字键也跟着变。排序去整页白板里做。 */
   reorder?: boolean
@@ -279,12 +315,140 @@ export default function BoardToolbar({
   const start = useRef<{ x: number; y: number; id: ToolId; moved: boolean } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const thumbRef = useRef<HTMLSpanElement>(null)
+  const measureRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLButtonElement>(null)
+  const metricsRef = useRef({ narrow: false, available: 0 })
+  const [metrics, setMetrics] = useState(metricsRef.current)
+  const [moreOpen, setMoreOpen] = useState(false)
   const layout = drag?.layout ?? saved
   useToolThumb(rootRef, thumbRef, !!api)
+
+  const narrow = !!hostRef && metrics.narrow
+  metricsRef.current = metrics
+
+  useLayoutEffect(() => {
+    const host = hostRef?.current
+    const root = rootRef.current
+    const measure = measureRef.current
+    if (!host || !root || !measure || typeof ResizeObserver === 'undefined') return
+    const update = (): void => {
+      const menu = root.closest<HTMLElement>('.App-menu_top')
+      const hostRect = host.getBoundingClientRect()
+      const leftColumn = menu?.querySelector<HTMLElement>(':scope > .App-menu_top__left')
+      const rightColumn = menu?.querySelector<HTMLElement>(':scope > .layer-ui__wrapper__top-right, :scope > .mobile-misc-tools-container')
+      // Available is the host width minus the left top-menu column's actual occupied width
+      // and the blank space from the right top-menu column to the host edge. The left column
+      // includes the hamburger button when the shell shows it, and becomes zero when hidden.
+      const leftOccupied = leftColumn ? Math.max(0, leftColumn.getBoundingClientRect().right - hostRect.left) : 0
+      const rightRect = rightColumn?.getBoundingClientRect()
+      const rightWhitespace = rightRect && rightRect.width > 0 ? Math.max(0, hostRect.right - rightRect.left) : 0
+      const available = host.clientWidth - leftOccupied - rightWhitespace
+      if (available <= 0) return
+      const full = measure.getBoundingClientRect().width + 8
+      const wasNarrow = metricsRef.current.narrow
+      const next = wasNarrow
+        ? full > available - NARROW_HYSTERESIS
+        : full > available
+      const previous = metricsRef.current
+      if (previous.narrow !== next || Math.abs(previous.available - available) > 0.5) {
+        const value = { narrow: next, available }
+        metricsRef.current = value
+        setMetrics(value)
+      }
+    }
+    const ro = new ResizeObserver(update)
+    const menu = root.closest<HTMLElement>('.App-menu_top')
+    const leftColumn = menu?.querySelector<HTMLElement>(':scope > .App-menu_top__left')
+    const rightColumn = menu?.querySelector<HTMLElement>(':scope > .layer-ui__wrapper__top-right, :scope > .mobile-misc-tools-container')
+    for (const el of [host, root, measure, menu, leftColumn, rightColumn]) if (el) ro.observe(el)
+    update()
+    return () => ro.disconnect()
+  }, [hostRef, measureTrailing, metrics.narrow])
+
+  useLayoutEffect(() => {
+    const host = hostRef?.current
+    if (!host) return
+    host.toggleAttribute('data-toolbar-narrow', narrow)
+  }, [hostRef, narrow])
+
+  useEffect(() => () => {
+    hostRef?.current?.removeAttribute('data-toolbar-narrow')
+  }, [hostRef])
+
+  // This must be a layout effect on window. The board and zoom-writing engines
+  // install their Escape handlers in passive effects, so this capture listener
+  // closes the panel before that same Escape can reach either engine.
+  useLayoutEffect(() => {
+    if (!moreOpen) return
+    const root = rootRef.current
+    if (root) {
+      openMoreRoots.add(root)
+      openMoreOwner = root
+    }
+    const onPointerDown = (e: PointerEvent): void => {
+      if (!rootRef.current?.contains(e.target as Node)) setMoreOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      const board = rootRef.current
+      const host = hostRef?.current
+      const target = e.target as Node | null
+      const active = document.activeElement
+      const belongsToBoard = !!board && openMoreOwner === board && (!!target && (host?.contains(target) || board.contains(target)) || active === document.body)
+      if (!belongsToBoard) return
+      e.preventDefault()
+      e.stopPropagation()
+      e.stopImmediatePropagation()
+      setMoreOpen(false)
+      requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }))
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      if (root) {
+        openMoreRoots.delete(root)
+        if (openMoreOwner === root) openMoreOwner = [...openMoreRoots].at(-1) ?? null
+      }
+    }
+  }, [hostRef, moreOpen])
+
+  useEffect(() => {
+    if (!narrow) setMoreOpen(false)
+  }, [narrow])
+
+  /** 从面板里选的工具要等引擎报回当前工具才露出来,露出来那次渲染再把焦点从「更多工具」移过去。
+   *  焦点这时已经在别处就不抢;锁不会露出来,焦点留在「更多工具」。 */
+  const focusNext = useRef<ToolId | null>(null)
+  useLayoutEffect(() => {
+    const id = focusNext.current
+    if (!id || moreOpen) return
+    if (document.activeElement !== moreRef.current) { focusNext.current = null; return }
+    const target = rootRef.current?.querySelector<HTMLElement>(`[data-tool="${id}"]`)
+    if (!target) return
+    focusNext.current = null
+    target.focus({ preventScroll: true })
+  })
 
   if (!api) return null
   const g = refs.group.current
   const pen = refs.pen.current
+
+  const visible = new Set<ToolId>(allTools(layout))
+  if (narrow) {
+    visible.clear()
+    for (const id of NARROW_PINNED) visible.add(id)
+    const current = currentToolId(ui, pen)
+    if (current) visible.add(current)
+    const optional = allTools(layout).filter((id) => !visible.has(id))
+    for (const id of optional) {
+      const next = new Set(visible)
+      next.add(id)
+      if (narrowWidth(next, measureTrailing) > metrics.available) break
+      visible.add(id)
+    }
+  }
 
   /** 落点:先按 x 找段(命中段矩形,否则取最近的),段内再按各按钮中心线定下标。 */
   const dropAt = (clientX: number, id: ToolId): { seg: Segment; index: number } | null => {
@@ -323,7 +487,9 @@ export default function BoardToolbar({
   }
 
   const onDown = (e: React.PointerEvent<HTMLButtonElement>, id: ToolId): void => {
-    if (e.button !== 0 || !reorder) return
+    if (e.button !== 0 || !reorder || narrow) return
+    // Narrow mode renders only a subset of the saved order, so a visible x-position
+    // cannot be mapped safely back to the full order. Keep it click-only like EmbedToolbar.
     start.current = { x: e.clientX, y: e.clientY, id, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
@@ -359,48 +525,100 @@ export default function BoardToolbar({
     activateTool(id, api, refs)
   }
 
+  const button = (id: ToolId, seg: Segment, index: number, inMore = false): React.JSX.Element => {
+    const Icon = iconOf(id, g)
+    const on = isActive(id, ui, pen)
+    const digit = seg === 'mid' ? digitFor(index) : null
+    const label = t(LABEL_KEYS[id])
+    const { title, keys } = toolHint(id, g, digit, label)
+    return (
+      <button
+        key={id}
+        type="button"
+        data-tool={inMore ? undefined : id}
+        data-more-tool={inMore ? id : undefined}
+        data-on={on || undefined}
+        data-drag={!inMore && drag?.id === id || undefined}
+        data-digit={digit ?? undefined}
+        className="amx-tool"
+        title={title}
+        aria-label={label}
+        aria-keyshortcuts={keys.join(' ') || undefined}
+        aria-pressed={on}
+        role={inMore ? 'menuitem' : undefined}
+        onPointerDown={inMore ? undefined : (e) => onDown(e, id)}
+        onPointerMove={inMore ? undefined : onMove}
+        onPointerUp={inMore ? undefined : onUp}
+        onClick={() => {
+          if (inMore) {
+            activateTool(id, api, refs)
+            moreRef.current?.focus({ preventScroll: true })
+            focusNext.current = id
+            setMoreOpen(false)
+          } else {
+            onClick(id)
+          }
+        }}
+        onPointerCancel={inMore ? undefined : () => {
+          start.current = null
+          skipClickAt.current = 0
+          setDrag(null)
+        }}
+      >
+        <Icon size={17} />
+      </button>
+    )
+  }
+
+  const visibleSegments = SEGS.map((seg) => ({
+    seg,
+    ids: layout[seg].filter((id) => visible.has(id)),
+  })).filter(({ ids }) => ids.length)
+  const hiddenTools = allTools(layout).filter((id) => !visible.has(id))
+  const more = t('boardtoolbar.more')
+  const moreButton = narrow && (
+    <>
+      <span className="amx-toolbar-sep" aria-hidden />
+      <button
+        ref={moreRef}
+        type="button"
+        className="amx-tool"
+        data-more=""
+        title={more}
+        aria-label={more}
+        aria-expanded={moreOpen}
+        onClick={() => setMoreOpen((open) => !open)}
+      >
+        <Ellipsis size={17} />
+      </button>
+      {moreOpen && (
+        <div className="amx-board-more" role="menu" aria-label={more}>
+          {hiddenTools.map((id) => button(id, layout.mid.includes(id) ? 'mid' : layout.left.includes(id) ? 'left' : 'right', layout.mid.indexOf(id), true))}
+        </div>
+      )}
+    </>
+  )
+
   return (
     <div className="amx-toolbar" ref={rootRef} data-dragging={drag ? '' : undefined}>
       <span className="amx-tool-thumb" ref={thumbRef} aria-hidden />
-      {SEGS.map((seg, si) => (
+      {visibleSegments.map(({ seg, ids }, si) => (
         <div key={seg} className="amx-toolbar-seg" data-seg={seg}>
           {si > 0 && <span className="amx-toolbar-sep" aria-hidden />}
-          {layout[seg].map((id, i) => {
-            const Icon = iconOf(id, g)
-            const on = isActive(id, ui, pen)
-            const digit = seg === 'mid' ? digitFor(i) : null
-            const label = t(LABEL_KEYS[id])
-            const { title, keys } = toolHint(id, g, digit, label)
-            return (
-              <button
-                key={id}
-                type="button"
-                data-tool={id}
-                data-on={on || undefined}
-                data-drag={drag?.id === id || undefined}
-                data-digit={digit ?? undefined}
-                className="amx-tool"
-                title={title}
-                aria-label={label}
-                aria-keyshortcuts={keys.join(' ') || undefined}
-                aria-pressed={on}
-                onPointerDown={(e) => onDown(e, id)}
-                onPointerMove={onMove}
-                onPointerUp={onUp}
-                onClick={() => onClick(id)}
-                onPointerCancel={() => {
-                  start.current = null
-                  skipClickAt.current = 0
-                  setDrag(null)
-                }}
-              >
-                <Icon size={17} />
-              </button>
-            )
-          })}
+          {ids.map((id) => button(id, seg, layout[seg].indexOf(id)))}
         </div>
       ))}
       {trailing}
+      {moreButton}
+      <div ref={measureRef} className="amx-toolbar amx-toolbar-measure" aria-hidden>
+        {SEGS.map((seg, si) => (
+          <div key={seg} className="amx-toolbar-seg">
+            {si > 0 && <span className="amx-toolbar-sep" />}
+            {layout[seg].map((id) => <span key={id} className="amx-tool" />)}
+          </div>
+        ))}
+        {measureTrailing && <><span className="amx-toolbar-sep" /><span className="amx-tool" /></>}
+      </div>
     </div>
   )
 }
