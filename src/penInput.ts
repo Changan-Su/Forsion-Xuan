@@ -120,7 +120,7 @@ export function forwardTouch(e: PointerEvent, canvas: Element | null | undefined
   offPaper = null
 }
 /** 引擎拿这根手指只会平移画布 */
-const fingerPans = (st: BoardState): boolean =>
+export const fingerPans = (st: BoardState): boolean =>
   !!st.viewModeEnabled || st.activeTool.type === 'hand' || (st.penMode && st.activeTool.type !== 'text')
 
 /** 笔模式下才拦手指。penDetected 为假 = 第一次见到笔,引擎这一下就会自己打开笔模式。 */

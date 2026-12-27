@@ -185,7 +185,7 @@ export function useBook({ api, hostRef, root, settings, book, pads, minZoom, gli
       place(api.getAppState())
       const host = live.current.book
       giveUp.current = window.setTimeout(() => back(no), GIVE_UP_MS)
-      void new Promise<boolean | void>((answer) => answer(to === 'add' ? host?.onAdd(view) : host?.onTurn(delta, view)))
+      void new Promise<boolean | void>((answer) => answer(to === 'add' ? host?.onAdd(view) : host?.onTurn?.(delta, view)))
         .then((ok) => { if (ok === false) back(no) }, () => back(no))
     } })
   }, [api, back, glideTo, hostRef, isTyping, locked, onLeave, pads, place, settle, size, travel])

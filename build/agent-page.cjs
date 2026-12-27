@@ -92,7 +92,7 @@ const host = {
 window.__xuanReady = ForsionXuanRenderer.open(host).then(r => { window.__xuan = r; return r.agent && r.agent.version })
 </script></body></html>`
 
-async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless = true, phone = false, touch } = {}) {
+async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(ROOT, 'assets'), headless = true, phone = false, touch } = {}) {
   for (const f of ['renderer.js', 'renderer.css', 'excalidraw.js', 'excalidraw.css', 'fonts']) {
     if (!fs.existsSync(path.join(assetsDir, f))) throw new Error(`${path.join(assetsDir, f)} missing; run npm run build`)
   }
@@ -174,7 +174,7 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
         const { useState, useRef, createElement: h } = H.React
         if (window.__canvasRoot) window.__canvasRoot.unmount()
         const base = { gridH: 32, gridV: 0, paper: 'A4', landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0, pattern: null, ...o.settings }
-        const book = window.__book = { pages: scenes.map((scene, i) => ({ id: 'p' + i, scene, settings: { ...base, ...(o.papers && o.papers[i]) } })), at: o.at ?? 0, layers: [], saves: [], overview: 0, images: {} }
+        const book = window.__book = { pages: scenes.map((scene, i) => ({ id: 'p' + i, scene, settings: { ...base, ...(o.papers && o.papers[i]) } })), at: o.at ?? 0, layers: [], saves: [], viewports: [], overview: 0, images: {}, ranges: [], goes: [], options: o }
         const image = async (p) => { const b = await window.__xuan.pages.image(p.scene, p.settings, { width: 794 }); return b && URL.createObjectURL(b) }
         for (const p of book.pages) p.image = await image(p)
         const App = () => {
@@ -183,26 +183,47 @@ async function openAgentPage({ assetsDir = path.join(ROOT, 'assets'), headless =
           book.layers = layers
           book.tick = () => tick(n => n + 1)
           const go = (from, to, view) => {
+            book.goes.push({ from, to, view })
             if (o.throws) throw new Error('no such page')
             if (o.refuse) return false
-            book.at = to
-            setLayers(l => [...l.filter(x => x.id === from), { id: book.pages[to].id, view, ready: false }])
+            if (o.never) return new Promise(() => {})
+            const swap = () => {
+              // A later request replaces a page that has not taken over yet
+              if (book.turn !== turn) return
+              book.at = to
+              // Back to the page still in charge: the one on its way is dropped
+              if (book.pages[to].id === from) setLayers(l => l.filter(x => x.id === from))
+              else setLayers(l => [...l.filter(x => x.id === from), { id: book.pages[to].id, view, ready: false }])
+            }
+            const turn = book.turn = (book.turn || 0) + 1
+            if (!o.delay) return swap()
+            return new Promise(resolve => setTimeout(() => { swap(); resolve() }, o.delay))
           }
           return layers.map((l) => {
             const i = book.pages.findIndex(p => p.id === l.id)
             const p = book.pages[i]
             const face = (q) => q ? { settings: q.settings, image: q.image } : null
-            const old = l.id !== book.pages[book.at].id
-            return h('div', { key: l.id, className: 'layer', 'data-id': l.id, style: { position: 'absolute', inset: 0, opacity: l.ready ? 1 : 0, zIndex: old ? 0 : 1, pointerEvents: old ? 'none' : 'auto' } },
+            // Sideways the arriving canvas takes the input at once; in a strip the one in charge keeps it until the other is ready
+            const old = o.strip ? l !== layers.findLast(x => x.ready) : l.id !== book.pages[book.at].id
+            return h('div', { key: l.id, className: 'layer', 'data-id': l.id, style: { position: 'absolute', inset: 0, opacity: l.ready ? 1 : 0, zIndex: l === layers.at(-1) ? 1 : 0, pointerEvents: old ? 'none' : 'auto' } },
               h(window.__xuan.Canvas, {
                 initialData: p.scene, theme: o.theme || 'light', langCode: 'en', settings: p.settings, initialTools: book.tools, initialViewport: l.view,
                 onSettings({ tools, ...patch }) { if (tools) book.tools = { ...book.tools, ...tools }; if (Object.keys(patch).length) { p.settings = { ...p.settings, ...patch }; book.tick() } },
-                onViewportChange(v) { if (!old) window.__canvasCamera = v },
-                onSceneChange(read) { const s = JSON.parse(read()); p.scene = s; book.saves.push([p.id, s.elements.map(e => e.id)]) },
+                onViewportChange(v) { book.viewports.push([p.id, v]); if (!old) window.__canvasCamera = v },
+                onSceneChange(read) { const text = read(); const s = JSON.parse(text); p.scene = s; (p.texts ??= []).at(-1) === text || p.texts.push(text); book.saves.push([p.id, s.elements.map(e => e.id)]) },
                 registerApplier(fn) { p.apply = fn; return () => { p.apply = null } },
                 book: {
-                  index: i, count: book.pages.length, prev: face(book.pages[i - 1]), next: face(book.pages[i + 1]),
-                  onTurn: (d, view) => go(l.id, i + d, view),
+                  index: i, count: book.pages.length,
+                  ...(o.strip ? {
+                    strip: {
+                      page: (n) => face(book.pages[n]),
+                      onRange: (first, last) => { book.ranges.push([first, last]) },
+                      onGo: (to, view) => go(l.id, to, view),
+                    },
+                  } : {
+                    prev: face(book.pages[i - 1]), next: face(book.pages[i + 1]),
+                    onTurn: (d, view) => go(l.id, i + d, view),
+                  }),
                   onAdd: (view) => { if (o.refuse) return false; book.pages.push({ id: 'p' + book.pages.length, scene: { type: 'excalidraw', version: 2, elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} }, settings: { ...p.settings } }); return go(l.id, book.pages.length - 1, view) },
                   onOverview: () => { book.overview++ },
                   onReady: () => { setLayers(ls => ls.at(-1).id === l.id ? [{ ...ls.at(-1), ready: true }] : ls) },

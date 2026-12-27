@@ -67,6 +67,21 @@ export interface BookFace {
 /** Where the arriving page is on screen: hand it to the next canvas as initialViewport. */
 export interface BookView { x: number; y: number; z: number; fit: 1 }
 
+/** All pages of a notebook in one vertical strip: the current page is a canvas, the others are pictures. */
+export interface BookStrip {
+  /** Paper and picture of page i, the mounted page included (its picture shows where its canvas has not drawn yet).
+   *  null = not loaded yet: drawn as blank paper of this page's size. */
+  page(i: number): BookFace | null
+  /** The pages on screen plus one on each side, whenever that range changes: load them and their pictures. */
+  onRange(first: number, last: number): void
+  /** The strip came to rest on page i. Mount that page's canvas above this one, hidden, with `view` (the same object) as its
+   *  initialViewport; unmount this one once the new one calls onReady. Until then this one keeps the input: the new one
+   *  waits for it to stop moving and writing, so there is no point in showing it early. A later call replaces a page that
+   *  has not called onReady yet. i = this canvas's own index: drop the page on its way. false or a throw: this canvas stays
+   *  in charge and asks again at the next stop. */
+  onGo(i: number, view: BookView): boolean | void | Promise<boolean | void>
+}
+
 export interface BookProps {
   /** 0-based position of this page. */
   index: number
@@ -76,7 +91,7 @@ export interface BookProps {
   /** The neighbour has slid into place, and this canvas takes no more input. Mount that page's canvas above this one with
    *  `view` as its initialViewport, and unmount this one once the new one calls onReady. This canvas slides back when the
    *  callback resolves false, throws, or has not led to an unmount after 8 seconds. */
-  onTurn: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
+  onTurn?: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
   /** The same for a page added after the last one, on this page's paper. Called by the pill, by pulling the last page
    *  sideways once it has something on it, and by zoom writing when the last page is full (New line works on an empty
    *  one too); never by the wheel or a key.
@@ -86,6 +101,8 @@ export interface BookProps {
   onOverview?: () => void
   /** The first frame with content is on screen. */
   onReady?: () => void
+  /** Pages scroll up and down instead of turning: prev, next and onTurn are not used. May come and go while mounted. */
+  strip?: BookStrip
 }
 
 /** 画布交给宿主外壳的句柄(registerShell 的参数)。 */
