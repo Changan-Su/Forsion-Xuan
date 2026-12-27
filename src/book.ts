@@ -1,8 +1,82 @@
 /** 笔记本里的一页:画布一次只装一页,左右翻。这里只有算法,不碰引擎和 DOM。 */
-import { clampViewport, pageSide, pageZooms, paperSize, type BoardSettings, type Pads } from './geometry'
+import { clampViewport, pageSide, pageZooms, paperSize, PAGE_GAP, type BoardSettings, type Pads } from './geometry'
+import type { BookView } from './canvasTypes'
 
 export interface Camera { scrollX: number; scrollY: number; zoom: number }
 interface Size { width: number; height: number }
+
+// ── 上下滚动:所有页竖着连成一条 ──
+/** 一页在页带里的位置,场景单位。当前页的左上角是原点:它前面那些页的大小晚到或变了,屏幕上的当前页不动。 */
+export interface StripPage { index: number; x: number; y: number; w: number; h: number }
+
+/** 各页共用一条竖直的中线。`sizeOf` 答不上来的页(还没读进来)按当前页的大小。 */
+export function stripPages(count: number, current: number, own: BoardSettings, settingsOf: (i: number) => BoardSettings | null): StripPage[] {
+  const like = paperSize(own)
+  if (!like) return []
+  const size = (i: number): { w: number; h: number } => (i === current ? like : paperSize(settingsOf(i) ?? own) ?? like)
+  const out: StripPage[] = [{ index: current, x: 0, y: 0, ...like }]
+  for (let i = current - 1, foot = -PAGE_GAP; i >= 0; i--) {
+    const s = size(i)
+    out.unshift({ index: i, x: (like.w - s.w) / 2, y: foot - s.h, ...s })
+    foot -= s.h + PAGE_GAP
+  }
+  for (let i = current + 1, top = like.h + PAGE_GAP; i < count; i++) {
+    const s = size(i)
+    out.push({ index: i, x: (like.w - s.w) / 2, y: top, ...s })
+    top += s.h + PAGE_GAP
+  }
+  return out
+}
+
+/** 屏幕上看得见的页,连同露出来多高(CSS px)。被工具条盖住的那几截不算。 */
+export function stripShown(pages: readonly StripPage[], view: Size, pads: Pads, c: Camera): { page: StripPage; shown: number }[] {
+  const [top, foot] = [pads.top, view.height - pads.bottom]
+  return pages
+    .map((page) => {
+      const y = (page.y + c.scrollY) * c.zoom
+      return { page, shown: Math.min(y + page.h * c.zoom, foot) - Math.max(y, top) }
+    })
+    .filter((p) => p.shown > 0)
+}
+
+/** 占屏最多的那一页。一样多时留在当前页,当前页不在里面就取靠上的。 */
+export function stripMain(pages: readonly StripPage[], view: Size, pads: Pads, c: Camera, current: number): number {
+  let best: { index: number; shown: number } | null = null
+  for (const { page, shown } of stripShown(pages, view, pads, c)) {
+    if (!best || shown > best.shown + 0.5 || (shown > best.shown - 0.5 && page.index === current)) best = { index: page.index, shown }
+  }
+  return best?.index ?? current
+}
+
+/** 一页停在屏上时的 scrollY:装得下就上下居中,装不下就页头贴着上边。和左右翻时停的地方一样(见 clampViewport)。 */
+export function stripHead(page: StripPage, view: Size, pads: Pads, zoom: number): number {
+  const room = (view.height - pads.top - pads.bottom) / zoom
+  return pads.top / zoom + Math.max(0, room - page.h) / 2 - page.y
+}
+
+/** 把画面钳回页带里:往上最多到第一页停着的样子,往下最多到最后一页的页尾(装得下就是它停着的样子)。
+ *  左右按 `across` 那一页钳;不给就按看得见的页里最宽的:滚动途中主页换来换去,画面不该跟着左右跳。 */
+export function clampStrip(pages: readonly StripPage[], view: Size, pads: Pads, c: Camera, minZoom = 0, across?: number): Camera {
+  const [first, last] = [pages[0], pages.at(-1)]
+  if (!first || !last || !view.width || !view.height || !(c.zoom > 0)) return c
+  const zoom = Math.max(c.zoom, minZoom)
+  const [l, r, b] = [pads.left / zoom, pads.right / zoom, pads.bottom / zoom]
+  const [sw, sh] = [view.width / zoom, view.height / zoom]
+  const y0 = c.scrollY + (sh - view.height / c.zoom) / 2
+  const x0 = c.scrollX + (sw - view.width / c.zoom) / 2
+  const foot = Math.min(sh - last.y - last.h - b, stripHead(last, view, pads, zoom))
+  const scrollY = Math.min(Math.max(y0, foot), stripHead(first, view, pads, zoom))
+  const wide = pages.find((p) => p.index === across)
+    ?? stripShown(pages, view, pads, { zoom, scrollX: x0, scrollY }).reduce<StripPage | null>((a, { page }) => (a && a.w >= page.w ? a : page), null)
+    ?? first
+  const scrollX = sw >= wide.w + l + r ? l + (sw - l - r - wide.w) / 2 - wide.x
+    : sw >= wide.w ? (sw - wide.w) / 2 - wide.x
+      : Math.min(Math.max(x0, sw - wide.x - wide.w - r), l - wide.x)
+  return { scrollX, scrollY, zoom }
+}
+
+/** 同一个画面,换成那一页自己的坐标。 */
+export const stripView = (page: Pick<StripPage, 'x' | 'y'>, c: Camera): BookView => ({ x: c.scrollX + page.x, y: c.scrollY + page.y, z: c.zoom, fit: 1 })
 
 /** 笔记本里一个文件就是一页:文件里存的排布和页数不看(同一个文件当普通白板打开时才有用)。 */
 export const bookView = (s: BoardSettings): BoardSettings => ({ ...s, flow: 'v', pageFirst: 0, pageLast: 0 })

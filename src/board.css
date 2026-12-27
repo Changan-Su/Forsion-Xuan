@@ -38,12 +38,25 @@
 .amx-pageadd .amx-pageadd-del { padding: 5px 8px; }
 /* 笔记本:滑进来的邻页。画在遮罩之后、工具岛之下;自己是一个层叠上下文,线的混合只发生在这一页里。 */
 .amx-face { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; background: var(--bg, var(--default-bg-color)); box-shadow: 0 0 0 1px var(--amx-grid-line); }
+/* 画布挪开以后手指按得到它露出来的底:那里也不许浏览器自己滚。
+   clip 不是 hidden:图片页伸到画布外面,hidden 的容器在点按钮、给焦点时会被浏览器滚走。 */
+.amx-boardhost[data-strip], .amx-boardhost[data-strip] .excalidraw, .amx-boardhost[data-strip] .excalidraw-container { touch-action: none; overflow: clip; }
+/* 收笔画布:盖在图片页上,裁剪路径由 StripInk 写。只有拿着笔时才收事件。 */
+.amx-strip-ink { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.amx-strip-ink[data-on] { pointer-events: auto; }
+.amx-strip-ink:not([data-on]) * { pointer-events: none !important; }
+.amx-strip-ink .excalidraw { background: transparent !important; } /* 宿主给引擎容器上了纸色,不盖掉的话整页图都被它挡住 */
+/* 上下滚动:当前页自己的图垫在画布下面,往回滚时画布还没画到的那一截由它顶上。 */
+.amx-strip-face[data-strip-current] { z-index: 0; box-shadow: none; }
 .amx-face img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .excalidraw.theme--dark .amx-face img { filter: invert(93%) hue-rotate(180deg); } /* 和引擎给画布的那条一样 */
 .amx-face-lines { position: absolute; inset: 0; mix-blend-mode: multiply; }
 .excalidraw.theme--dark .amx-face-lines { mix-blend-mode: screen; }
+.amx-strip-hint { position: absolute; z-index: 4; bottom: 96px; left: 50%; transform: translateX(-50%); pointer-events: none; font-size: var(--ui-font-body, 13px); color: var(--text-muted, #777); white-space: nowrap; }
 .amx-face-hint { position: absolute; top: 40%; inset-inline-start: 28px; font-size: var(--ui-font-body, 13px); color: var(--text-muted, #777); white-space: nowrap; }
 .amx-boardhost[data-turning] .excalidraw, .amx-boardhost[data-turning] .amx-zw { pointer-events: none; }
+/* 跟着视口走的小浮层没有随页带挪:滚动途中先藏着,停下来引擎会重新摆好。 */
+.amx-boardhost[data-strip-scrolling] :is(.hyperlink-popup, .element-link, .excalidraw-hyperlinkContainer) { visibility: hidden !important; }
 /* 页码岛。皮照抄视图岛;手机上在工具岛上面居中,别处在右下角。 */
 .amx-boardhost .excalidraw .amx-pagepill {
   position: absolute; z-index: 4; bottom: 16px; inset-inline-end: 16px;

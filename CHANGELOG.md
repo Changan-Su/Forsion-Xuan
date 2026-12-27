@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Notebook pages can scroll up and down as one strip instead of turning sideways. The page in charge is a canvas, the others are their pictures; the pen writes on any page on screen, a stroke belongs to the page it was started on, and each page keeps its own undo history. Pull past the last page to add one.
+- `Canvas` accepts `book.strip` for this, with `book.asleep` and `book.view` for canvases kept for their undo history. Check the renderer's `pages?.vertical === 1` first; without `book.strip` pages turn sideways as before.
+- 笔记本的页可以连成一条上下滚动，不再只能左右翻。当前页是画布，其余页是整页图；屏上看得见的页都能直接写，一笔归起笔的那一页，每一页的撤销各算各的。拉过末页可以加一页。
+- 为此 `Canvas` 接受 `book.strip`，以及给「只为留住撤销而挂着」的画布用的 `book.asleep` 和 `book.view`。先看渲染器的 `pages?.vertical === 1`；不传 `book.strip` 就照旧左右翻。
+
 ## 0.2.8
 
 - Page pictures from `pages.image` no longer shift when a frame is the topmost thing on the page, or when something sticks out of a frame at the top or left.

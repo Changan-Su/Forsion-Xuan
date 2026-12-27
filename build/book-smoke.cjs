@@ -36,7 +36,7 @@ async function device(name, options, size, run) {
     // A turn is over once the new canvas is alone
     done: async () => {
       await page.waitForTimeout(60)
-      await page.waitForFunction(() => document.querySelectorAll('.layer').length === 1 && !document.querySelector('[data-turning]') && !document.querySelector('.amx-face:not([style*="display: none"])'), null, { timeout: 8000 }).catch(() => {})
+      await page.waitForFunction(() => document.querySelectorAll('.layer').length === 1 && !document.querySelector('[data-turning]') && !document.querySelector('.amx-face:not(.amx-strip-face, [style*="display: none"])'), null, { timeout: 8000 }).catch(() => {})
       await page.waitForTimeout(120)
     },
     paper: () => page.evaluate(() => { const r = [...document.querySelectorAll('.layer')].at(-1).querySelector('.amx-grid').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }),
@@ -517,6 +517,7 @@ function padTools(t) {
     await button.click()
     await page.locator('.amx-zw .amx-grid').waitFor()
     await page.waitForTimeout(350)
+    for (let last = '', now; last !== (now = JSON.stringify(await patch())); last = now) await page.waitForTimeout(150) // a busy machine is still sliding the page into view
   }
   /** Where the patch is on the page, in page units. */
   const patch = () => page.evaluate(() => {
@@ -566,11 +567,12 @@ async function zoom(t) {
   await write(0.6, 0.9)
   await page.waitForTimeout(900)
   const moved = await patch()
-  check(t.name('writing at the right moves half a patch on'), Math.abs(moved.x - at.x - at.w / 2) < 2 && Math.abs(moved.y - at.y) < 1, JSON.stringify(moved))
+  // The page sits on whole screen pixels, and one of those is up to 2 page units here
+  check(t.name('writing at the right moves half a patch on'), Math.abs(moved.x - at.x - at.w / 2) < 2 && Math.abs(moved.y - at.y) < 2, JSON.stringify(moved))
   await page.locator('[data-zoom=line]').click()
   await page.waitForTimeout(400)
   const line = await patch()
-  check(t.name('New line goes one ruled line down, back to the start'), Math.abs(line.x - at.x) < 1 && Math.abs(line.y - at.y - 32) < 1, JSON.stringify(line))
+  check(t.name('New line goes one ruled line down, back to the start'), Math.abs(line.x - at.x) < 1 && Math.abs(line.y - at.y - 32) < 2, JSON.stringify(line))
 
   // Undo belongs to the page
   const before = (await fresh(0)).length
@@ -795,13 +797,22 @@ async function main() {
     device('zoom safety phone', { phone: true }, { width: 390, height: 844 }, zoomSafety),
     device('zoom safety tablet', { touch: { width: 1180, height: 820 } }, { width: 1180, height: 820 }, zoomSafety),
   ])
-  if (!results.length) throw new Error(`No group name contains "${only}"`)
-  const bad = results.filter((ok) => !ok).length
-  console.log(bad ? `${bad} of ${results.length} failed` : `${results.length} checks passed`)
-  if (bad) process.exitCode = 1
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exitCode = 1
-})
+/** Runs the groups, prints the verdict and sets the exit code. */
+async function report(groups) {
+  try {
+    await groups()
+    if (!results.length) throw new Error(`No group name contains "${only}"`)
+    const bad = results.filter((ok) => !ok).length
+    console.log(bad ? `${bad} of ${results.length} failed` : `${results.length} checks passed`)
+    if (bad) process.exitCode = 1
+  } catch (error) {
+    console.error(error)
+    process.exitCode = 1
+  }
+}
+
+module.exports = { device, check, report, zoom, INK, strokes, scene }
+
+if (require.main === module) report(main)

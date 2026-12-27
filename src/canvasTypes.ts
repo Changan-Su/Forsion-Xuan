@@ -62,10 +62,39 @@ export interface BookFace {
   settings: BoardSettings
   /** URL of the page's picture without its ruled lines (pages.image); absent = the paper alone. */
   image?: string
+  /** The picture is older than what is written on the page. Missing = up to date. */
+  stale?: boolean
 }
 
 /** Where the arriving page is on screen: hand it to the next canvas as initialViewport. */
 export interface BookView { x: number; y: number; z: number; fit: 1 }
+
+/** All pages of a notebook in one vertical strip: the current page is a canvas, the others are pictures. Make a new object
+ *  whenever anything it answers has changed; what the pages look like is read again only then. */
+export interface BookStrip {
+  /** One id per page, in order. A page keeps its id while pages are added, removed or moved around it; that is how ink that
+   *  has not been stored yet stays with its page. Numbers in the calls below are positions in the latest list. */
+  ids: readonly string[]
+  /** Paper and picture of page i, the mounted page included (its picture shows where its canvas has not drawn yet).
+   *  null = not loaded yet: drawn as blank paper of this page's size. */
+  page(i: number): BookFace | null
+  /** The pages on screen plus one on each side, whenever that range changes: load them and their pictures. */
+  onRange(first: number, last: number): void
+  /** The strip came to rest on page i. Mount that page's canvas above this one, hidden, with `view` (the same object) as its
+   *  initialViewport; unmount this one once the new one calls onReady. Until then this one keeps the input: the new one
+   *  waits for it to stop moving and writing, so there is no point in showing it early. A later call replaces a page that
+   *  has not called onReady yet. i = this canvas's own index: drop the page on its way. false or a throw: this canvas stays
+   *  in charge and asks again at the next stop. */
+  onGo(i: number, view: BookView): boolean | void | Promise<boolean | void>
+  /** Strokes written on page i while it had no canvas, in that page's coordinates, that no canvas came to take. Store them
+   *  after what the page already holds. The same element may be offered twice: an id the page already has changes nothing.
+   *  Resolves true once they are safe; false or a throw keeps them here and they are offered again. */
+  onInk(i: number, elements: readonly unknown[]): Promise<boolean>
+  /** Takes a function that hands over all ink still waiting here, the stroke being written included: onInk has been called for
+   *  it when the function returns. Call it before page files are read, closed or removed (quitting, another vault, deleting,
+   *  copying or exporting a page). Returns how to unregister. Pass the same function every time. */
+  registerFlush?(flush: () => void): () => void
+}
 
 export interface BookProps {
   /** 0-based position of this page. */
@@ -76,7 +105,7 @@ export interface BookProps {
   /** The neighbour has slid into place, and this canvas takes no more input. Mount that page's canvas above this one with
    *  `view` as its initialViewport, and unmount this one once the new one calls onReady. This canvas slides back when the
    *  callback resolves false, throws, or has not led to an unmount after 8 seconds. */
-  onTurn: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
+  onTurn?: (delta: -1 | 1, view: BookView) => boolean | void | Promise<boolean | void>
   /** The same for a page added after the last one, on this page's paper. Called by the pill, by pulling the last page
    *  sideways once it has something on it, and by zoom writing when the last page is full (New line works on an empty
    *  one too); never by the wheel or a key.
@@ -86,6 +115,14 @@ export interface BookProps {
   onOverview?: () => void
   /** The first frame with content is on screen. */
   onReady?: () => void
+  /** Pages scroll up and down instead of turning: prev, next and onTurn are not used. May come and go while mounted. */
+  strip?: BookStrip
+  /** Kept mounted only for its undo history while another page is in charge. The host hides it (visibility, not display: it
+   *  keeps its size) and lets it take no input. It draws no pages and reports no view; edits from elsewhere still arrive. */
+  asleep?: boolean
+  /** Waking up: with `asleep` gone, go to this view, take the strokes that are waiting, then call onReady, as a canvas mounted
+   *  with it as initialViewport would. null = the page's own resting place. */
+  view?: BookView | null
 }
 
 /** 画布交给宿主外壳的句柄(registerShell 的参数)。 */

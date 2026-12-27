@@ -6,12 +6,12 @@ import type { BookView, CanvasProps } from './canvasTypes'
  *  bundle 里,绝不能碰引擎;它只经 registerApplier 拿到一个闭包。 */
 import { Excalidraw, MainMenu, Footer, serializeAsJSON, restoreElements, newElementWith, CaptureUpdateAction, getCommonBounds } from './forkRuntime'
 import { getBoardUiMode, setBoardUiMode, subscribeBoardUiMode, type BoardUiMode } from './boardUiMode'
-import { captureFileTools, changedFileTools, readToolSeed } from './fileTools'
-import { newPenState } from './PenRow'
+import { captureFileTools, changedFileTools, heldTools, readToolSeed } from './fileTools'
+import { newPenState, type PenState } from './PenRow'
 import InkBar from './InkBar'
 import { useInk } from './useInk'
 import { channelFor } from './inkPalette'
-import BoardToolbar, { LINE_MEMBERS, SHAPE_MEMBERS, activateTool, type LineMember, type ShapeMember, type ToolRefs } from './BoardToolbar'
+import BoardToolbar, { LINE_MEMBERS, SHAPE_MEMBERS, activateTool, type LineMember, type ShapeMember, type GroupState, type ToolRefs } from './BoardToolbar'
 import PanelExtras from './PanelExtras'
 import EmbedToolbar from './EmbedToolbar'
 import { getToolbarLayout, isDefaultLayout, resetToolbarLayout, subscribeToolbarLayout } from './toolbarOrder'
@@ -42,7 +42,7 @@ import './board.css'
 import './viewIsland.css'
 import './excalidrawTheme.css' // 引擎 token → LCL 契约(见该文件),随画布 chunk 一起加载
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { OverlayAt, SelectionBar, UI_ZOOM_EVENT, useNativeChromeExtras } from '@xuan/host'
 import type { ObsidianResetCustomPenState } from '@excalidraw/excalidraw/obsidianTypes'
 import type { AppState, ExcalidrawInitialDataState, ExcalidrawImperativeAPI, BinaryFileData } from '@excalidraw/excalidraw/types'
@@ -81,6 +81,8 @@ import { notePen, usePenSeen } from './penSeen'
 import { cssZoomOf } from './cssZoom'
 import { bookView } from './book'
 import { useBook, type BookHandle } from './useBook'
+import { useStrip, type StripHandle } from './useStrip'
+import { stripCarry, type StripCarry } from './stripScroll'
 import { MIN_VISIBLE_PX, paperInk, type PaperInk } from './paperInk'
 
 registerMessages({
@@ -122,6 +124,10 @@ registerMessages({
 const MENU_ICONS: Partial<Record<MenuId, BoardMenuItem['icon']>> = {
   export: ImageDown, 'copy-png': ClipboardCopy, find: Search, library: Library, grid: Grid3x3, snap: Magnet, view: Eye, canvas: Palette,
 }
+
+/** 上下滚动里工具跟人走。以交给宿主的 `view` 对象为键,值是旧画布此刻拿着的。 */
+interface HeldTools { st: AppState; pen: PenState; group: GroupState }
+const toolCarry = new WeakMap<BookView, () => HeldTools>()
 
 /** 提示行出过没有(本机)。hintShown = 本窗口已经出过 / 正在出,别的画布不再出。 */
 const HINT_KEY = 'amx.boardHintSeen'
@@ -369,6 +375,7 @@ export default function ExcalidrawCanvas({
   const addAfterRef = useRef<HTMLDivElement>(null)
   const clamping = useRef(false)
   const [layerHost, setLayerHost] = useState<HTMLElement | null>(null)
+  const [inkHost, setInkHost] = useState<HTMLElement | null>(null)
   /** 内容包围盒 → 该渲染哪几页。**两头各多留一张空白页**,所以往上/往下都永远还有一张能接着画。 */
   const [bounds, setBounds] = useState<Bounds | null>(null)
   // memo 住:range 是 layout 的依赖,每次渲染换个新对象会让下面那条 effect 白跑一遍
@@ -710,19 +717,29 @@ export default function ExcalidrawCanvas({
     node.style.display = 'contents'
     el.insertBefore(node, el.firstChild)
     setLayerHost(node)
+    const top = document.createElement('div')
+    top.style.display = 'contents'
+    el.appendChild(top) // 排在画布后面:按选择器找画布,先找到的得是主画布
+    setInkHost(top)
     setRoot(el)
     // 右键菜单关掉时整块 .context-menu-popover 从画布根上被摘掉 → 原位留退场替身(menuMotion.ts)
     const offGhosts = ghostOnRemove(el as HTMLElement, isContextMenu)
     return () => {
       offGhosts()
       node.remove()
+      top.remove()
       setLayerHost(null)
+      setInkHost(null)
       setRoot(null)
     }
   }, [api])
 
-  /** 笔记本的翻页(useBook);不是笔记本 = null。 */
-  const bookHandle = useRef<BookHandle | null>(null)
+  /** 笔记本的翻页(useBook)或上下滚动(useStrip);不是笔记本 = null。 */
+  const bookHandle = useRef<Omit<BookHandle, 'press'> | null>(null)
+  const sidePress = useRef<BookHandle['press'] | null>(null)
+  const stripPress = useRef<StripHandle['press'] | null>(null)
+  const stripPlace = useRef<StripHandle | null>(null)
+  const stripStart = useRef<() => void>(() => {})
   /** 放大书写在页上的那个框,跟着画面走。 */
   const zoomPlace = useRef<((st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => void) | null>(null)
   const layout = useCallback(
@@ -963,10 +980,15 @@ export default function ExcalidrawCanvas({
   /** 写满了去下一页:那边从页头写起,不是从此刻的位置。 */
   const zoomFull = useRef(false)
   const locked = useCallback(() => padWriting.current, [])
-  const onLeave = useCallback((view: BookView) => {
-    const r = zoomRegion.current
-    if (r) zoomCarry.set(view, zoomFull.current ? 'home' : { x: r.x, y: r.y })
-  }, [])
+  const leaving = useCallback(() => {
+    const full = zoomFull.current
+    return (view: BookView): void => {
+      if (api) toolCarry.set(view, () => ({ st: api.getAppState(), pen: { ...penState.current }, group: { ...groupState.current } }))
+      const r = zoomRegion.current
+      if (r) zoomCarry.set(view, full ? 'home' : { x: r.x, y: r.y })
+    }
+  }, [api])
+  const onLeave = useCallback((view: BookView) => leaving()(view), [leaving])
   // 只用一次:宿主拿同一个画面对象再挂这一页时,面板不自己打开
   useEffect(() => { if (initialViewport) zoomCarry.delete(initialViewport as BookView) }, [initialViewport])
   const placeZoomFrame = useCallback((st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => {
@@ -1015,6 +1037,7 @@ export default function ExcalidrawCanvas({
   // 整块画布卸载:放大书写里没并完的一笔在引擎销毁之前收进来。引擎这时已经不再报改动,自己交给宿主
   const lastInk = useRef<() => void>(() => {})
   lastInk.current = () => {
+    stripPlace.current?.flush()
     if (!api || !zoomHand.current?.finish()) return
     const [els, st, files] = [api.getSceneElementsIncludingDeleted(), api.getAppState(), api.getFiles()]
     onSceneChange(() => serializeAsJSON(els, st, files, 'local'), false)
@@ -1028,8 +1051,17 @@ export default function ExcalidrawCanvas({
     setZoomWrite(null)
     hostRef.current?.querySelector<HTMLElement>('.excalidraw')?.focus({ preventScroll: true })
   }, [])
-  const { handle: bookParts, faces, pill } = useBook({ api, hostRef, root, settings, book, pads, minZoom, glideTo, putInk, selectionFree, isTyping: isTextEntry, locked, onLeave })
-  bookHandle.current = paged ? bookParts : null
+  const vertical = !!book?.strip
+  const side = useBook({ api, hostRef, root, settings, book: vertical ? undefined : book, pads, minZoom, glideTo, putInk, selectionFree, isTyping: isTextEntry, locked, onLeave })
+  const reportRest = useCallback((c: Camera) => onViewportChange?.({ x: c.scrollX, y: c.scrollY, z: c.zoom, fit: 1 }), [onViewportChange])
+  const strip = useStrip({ api, hostRef, root, inkHost, canWrite: !viewMode && !preview, theme, langCode, settings, book, pads, glideTo, putInk, isTyping: isTextEntry, locked, leaving, onRest: reportRest })
+  const { faces, pill } = vertical ? strip : side
+  const inkLayer = vertical ? strip.ink : null
+  bookHandle.current = !paged ? null : vertical ? strip.handle : side.handle
+  sidePress.current = paged && !vertical ? side.handle.press : null
+  stripPress.current = vertical ? strip.handle.press : null
+  stripPlace.current = vertical ? strip.handle : null
+  stripStart.current = strip.handle.start
   const clampRef = useRef(clampView)
   clampRef.current = clampView
   useEffect(() => {
@@ -1076,6 +1108,89 @@ export default function ExcalidrawCanvas({
     [paged],
   )
 
+  /** 上下滚动里来接手的画布:等旧画布停住,收下写在这一页图上的笔,摆成它此刻的画面,画出来以后再看一眼它没有又动,才换上来。 */
+  const takeStrip = useCallback((a: ExcalidrawImperativeAPI, carry: StripCarry, held: (() => HeldTools) | undefined) => {
+    const began = performance.now()
+    let drawn: BookView | null = null
+    let given: Partial<AppState> & Record<string, unknown> | null = null
+    /** 旧画布手里拿着什么,这里就拿着什么。返回 false = 和上次看的一样。 */
+    const pick = (): boolean => {
+      if (!held) return false
+      const { st, pen, group } = held()
+      const { type, locked } = st.activeTool
+      const next: Record<string, unknown> = { ...heldTools(st), type, locked }
+      if (given && Object.keys(next).every((k) => given![k] === next[k])) return false
+      given = next
+      penState.current = pen
+      groupState.current = group
+      previousTools.current = null // 不是在这一页上改的,不用报给宿主
+      flushSync(() => {
+        a.updateScene({ appState: heldTools(st) as Pick<AppState, keyof AppState>, captureUpdate: CaptureUpdateAction.NEVER })
+        if (type !== 'custom' && type !== 'image') a.setActiveTool({ type, locked })
+      })
+      return true
+    }
+    const step = (): void => {
+      const strip = stripPlace.current
+      if (!alive.current || !strip || carry.dead) return
+      const again = (): void => {
+        drawn = null
+        requestAnimationFrame(step)
+      }
+      if (carry.busy()) return again()
+      const strokes = strip.take(carry)
+      for (const e of strokes) {
+        const all = a.getSceneElementsIncludingDeleted()
+        if (all.some((o) => o.id === e.id)) continue
+        const low = !!(e.customData?.strokeOptions as { highlighter?: boolean } | undefined)?.highlighter // 荧光笔引擎放在最底下
+        // 一笔一条撤销记录
+        flushSync(() => a.updateScene({ elements: low ? [e, ...all] : [...all, e], captureUpdate: CaptureUpdateAction.IMMEDIATELY }))
+      }
+      // 换上来以后离开的那一页就只剩图了:图还没跟上刚写的,那一笔会不见一会儿
+      if (strip.stale(carry.from) && performance.now() - began < STALE_MS) return again()
+      const to = carry.view()
+      if (!pick() && !strokes.length && drawn && drawn.x === to.x && drawn.y === to.y && drawn.z === to.z) {
+        measurePads() // 刚挂上时量的不能信:手机的顶栏会先冒出来一下再收掉
+        strip.start()
+        return bookRef.current?.onReady?.()
+      }
+      drawn = to
+      flushSync(() => a.updateScene({ appState: { scrollX: to.x, scrollY: to.y, zoom: { value: to.z as AppState['zoom']['value'] } }, captureUpdate: CaptureUpdateAction.NEVER }))
+      requestAnimationFrame(() => requestAnimationFrame(step))
+    }
+    requestAnimationFrame(step)
+  }, [measurePads])
+  // 睡着的画布(只为撤销历史留着):醒来和新挂上的走同一条路
+  const slept = useRef(false)
+  const asleep = !!book?.asleep
+  const wakeAt = book?.view ?? null
+  useLayoutEffect(() => {
+    const strip = stripPlace.current
+    if (!api) return
+    if (asleep) {
+      slept.current = true
+      setZoomWrite(null)
+      strip?.sleep()
+      api.updateScene({ appState: { selectedElementIds: {}, selectedGroupIds: {} }, captureUpdate: CaptureUpdateAction.NEVER })
+      return
+    }
+    if (!slept.current) return
+    slept.current = false
+    measurePads()
+    const from = wakeAt ? zoomCarry.get(wakeAt) : undefined
+    if (wakeAt) zoomCarry.delete(wakeAt)
+    if (from) setZoomWrite({ from })
+    const carry = wakeAt ? stripCarry.get(wakeAt) : undefined
+    if (carry && strip) return takeStrip(api, carry, toolCarry.get(wakeAt!))
+    const at = wakeAt ? { scrollX: wakeAt.x, scrollY: wakeAt.y, zoom: wakeAt.z } : strip?.home(api.getAppState().zoom.value)
+    if (at) api.updateScene({ appState: { scrollX: at.scrollX, scrollY: at.scrollY, zoom: { value: at.zoom as AppState['zoom']['value'] } }, captureUpdate: CaptureUpdateAction.NEVER })
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!alive.current || slept.current) return
+      strip?.start()
+      bookRef.current?.onReady?.()
+    }))
+  }, [api, asleep, wakeAt, measurePads, takeStrip])
+
   /** Restore only after content and real host dimensions are ready. A Space switch remounts this
    * canvas; fitting on every mount discarded the user's camera. New boards use 100%, with distant
    * content centered so opening an imported drawing doesn't present an empty origin. */
@@ -1092,7 +1207,13 @@ export default function ExcalidrawCanvas({
       const page = pageRect(settings, pageRange(settings, b).min)
       // Desk 磁贴要整张(纸张模式也不止第一页),按全部内容适配。
       // 嵌入外壳挂载那一刻同样适配一次(从预览卡切过来画面不跳);之后不像 preview 那样反复重适配(下面那条 effect 只认 preview)。
-      if (paged) requestAnimationFrame(() => requestAnimationFrame(() => { if (alive.current) bookRef.current?.onReady?.() }))
+      const carry = initialViewport ? stripCarry.get(initialViewport as BookView) : undefined
+      if (carry) takeStrip(a, carry, toolCarry.get(initialViewport as BookView))
+      else if (paged) requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!alive.current) return
+        stripStart.current() // 左右翻的也要记下:半路可能切成上下滚动
+        bookRef.current?.onReady?.()
+      }))
       if (preview || embed) {
         if (els.length) fitInsets(a, host, st, !embed)
         return
@@ -1109,13 +1230,13 @@ export default function ExcalidrawCanvas({
       const zoom = stale ? wide : remembered?.z ?? wide
       const v = { scrollX: remembered?.x ?? (page ? (st.width / zoom - page.w) / 2 - page.x : b ? st.width / 2 - (minX + maxX) / 2 : 0),
         scrollY: stale ? remembered.y + (st.height / zoom - st.height) / 2 : remembered?.y ?? (page ? (pads.current.top - (viewMode || paged ? 0 : ADD_BAND)) / zoom - page.y : b ? st.height / 2 - (minY + maxY) / 2 : 0), zoom, width: st.width, height: st.height }
-      const c = clampViewport(settings, v, b, { pads: pads.current, minZoom: minZoom.current }) ?? v
+      const c = (remembered ? stripPlace.current?.clamp(v) : stripPlace.current?.home(zoom)) ?? clampViewport(settings, v, b, { pads: pads.current, minZoom: minZoom.current }) ?? v
       a.updateScene({
         appState: { scrollX: c.scrollX, scrollY: c.scrollY, zoom: { value: c.zoom as AppState['zoom']['value'] } },
         captureUpdate: CaptureUpdateAction.NEVER,
       })
     },
-    [settings, initialViewport, initialData, preview, embed, viewMode, paged, measurePads],
+    [settings, initialViewport, initialData, preview, embed, viewMode, paged, measurePads, takeStrip],
   )
 
   // Desk 磁贴(preview):缩略图永远是整张 —— 磁贴尺寸变了、或者远端改动让内容范围变了,就重新适配一次。
@@ -1210,7 +1331,7 @@ export default function ExcalidrawCanvas({
     syncRange(api.getSceneElements())
     measurePads()
     layout(clampView(api.getAppState()))
-  }, [api, layerHost, layout, clampView, syncRange, measurePads, phoneUi, penBox, full, shellKind, root, book?.index, book?.count])
+  }, [api, layerHost, layout, clampView, syncRange, measurePads, phoneUi, penBox, full, shellKind, root, book?.index, book?.count, vertical])
 
   // ⚠️ 端级 UI 缩放(uiZoom 的 body `zoom`)会把 excalidraw 的指针换算整个带偏:它拿
   //    getBoundingClientRect() 的值当 CSS 像素用,而 rect 已经被 zoom 缩放过 →
@@ -1357,6 +1478,7 @@ export default function ExcalidrawCanvas({
       onFocusCapture={(e) => { boardFocus.current = e.target }}
       onBlurCapture={() => { boardFocus.current = null }}
       data-paper={settings.paper ? '' : undefined}
+      data-strip={vertical ? '' : undefined}
       onPointerDownCapture={(e) => {
         if (e.pointerType === 'pen') notePen()
         if ((e.target as Element).closest('.amx-zw')) return // 放大书写的格子自己收
@@ -1364,7 +1486,8 @@ export default function ExcalidrawCanvas({
         const m = e.pointerType === 'mouse'
         if (m !== mouse) setMouse(m)
         takeOver()
-        if (e.pointerType !== 'pen') bookHandle.current?.press(e, !e.isPrimary)
+        if (stripPress.current?.(e.nativeEvent)) return e.stopPropagation()
+        if (e.pointerType !== 'pen') sidePress.current?.(e, !e.isPrimary)
         if (e.isPrimary) {
           const st = e.pointerType === 'touch' ? api?.getAppState() : null
           const at = st && { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }
@@ -1405,7 +1528,7 @@ export default function ExcalidrawCanvas({
         onScrollChange={(scrollX, scrollY, zoom) => {
           const v = clampView({ scrollX, scrollY, zoom })
           layout(v)
-          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
+          if (!stripPress.current && fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
         }}
         onChange={(elements, appState, files) => {
           // 引擎自己的帮助框(? 键 / 欢迎页提示)一律改开应用画的快捷键表(7.4);它那份带上游外链,CSS 也藏着(excalidrawTheme.css)。
@@ -1419,7 +1542,7 @@ export default function ExcalidrawCanvas({
           const v = clampView(appState)
           pendingPaperBounds.current = null
           layout(v)
-          if (fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
+          if (!stripPress.current && fitState.current === 'done' && hostRef.current?.isConnected && hostRef.current.offsetWidth) onViewportChange?.({ x: v.scrollX, y: v.scrollY, z: v.zoom.value, ...(settings.paper ? { fit: 1 } : {}) })
           // 自建工具栏/面板是 portal 出去的,拿不到引擎的 React 数据流 —— 这里回捞那一小片。
           // 只比对三个字段,画一笔的过程中不会有一次重渲(理由见 boardUi.ts)。
           const so = appState.currentStrokeOptions
@@ -1598,16 +1721,18 @@ export default function ExcalidrawCanvas({
         />
       )}
       {shellUi && api && root && shellEngine(api) && createPortal(<PlusHandles api={api} root={root as HTMLElement} />, root)}
+      {inkLayer}
       {layerHost &&
         createPortal(
           <>
-            <div className="amx-matte" ref={matteRef} onWheel={forwardWheel}
+            <div className="amx-matte" data-strip-move="" ref={matteRef} onWheel={forwardWheel}
               onPointerDown={(e) => forwardTouch(e.nativeEvent, interactiveCanvas(e.currentTarget))} />
             {/* 一页一层。⚠️ 绝不能拿个带 z-index 的容器把它们包起来 —— mix-blend-mode 会被隔离。 */}
             {pages.map((idx, i) => (
               <div
                 key={idx}
                 className="amx-grid"
+                data-strip-move=""
                 data-page={idx}
                 ref={(el) => {
                   gridRefs.current[i] = el
@@ -1615,7 +1740,7 @@ export default function ExcalidrawCanvas({
               />
             ))}
             {faces}
-            {zoomOn && <div className="amx-zw-region" ref={(el) => { zoomFrame.current = el; if (el && api) placeZoomFrame(api.getAppState()) }} />}
+            {zoomOn && <div className="amx-zw-region" data-strip-move="" ref={(el) => { zoomFrame.current = el; if (el && api) placeZoomFrame(api.getAppState()) }} />}
             {/* 页带两端的「新建页面」。放在页外那圈余量里 —— 遮罩吃指针事件,所以它必须画在遮罩之后。 */}
             {canAdd && (
               <>
@@ -1650,6 +1775,9 @@ export default function ExcalidrawCanvas({
     </div>
   )
 }
+
+/** 离开的那一页的图迟迟不来,也不再等。 */
+const STALE_MS = 2000
 
 const interactiveCanvas = (el: Element): Element | null | undefined => el.closest('.excalidraw')?.querySelector('canvas.excalidraw__canvas.interactive')
 

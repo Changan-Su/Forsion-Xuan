@@ -9,7 +9,7 @@ const esbuild = require('esbuild')
 const root = path.join(__dirname, '..')
 const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xuan-book-')), 'book.cjs')
 esbuild.buildSync({ stdin: { contents: "export * from './src/book'; export * from './src/geometry'", resolveDir: root, loader: 'ts' }, bundle: true, format: 'cjs', platform: 'node', target: 'es2022', outfile, logLevel: 'silent' })
-const { DEFAULT_BOARD, PAPERS, PAPER_KINDS, bookView, clampViewport, createWheelTurner, isPaper, landing, pageZooms, paperKind, paperSize, startSwipe, swipeEnd, swipeTo } = require(outfile)
+const { DEFAULT_BOARD, PAPERS, PAPER_KINDS, bookView, clampViewport, createWheelTurner, isPaper, clampStrip, landing, pageZooms, paperKind, paperSize, startSwipe, stripHead, stripMain, stripPages, stripView, swipeEnd, swipeTo } = require(outfile)
 
 const a4 = bookView({ ...DEFAULT_BOARD, paper: 'A4', flow: 'h', pageFirst: -2, pageLast: 5 })
 const pads = { top: 60, right: 8, bottom: 100, left: 8 }
@@ -114,4 +114,77 @@ test('a custom size is a paper; nonsense is not', () => {
   assert.deepEqual(paperSize({ ...a4, paper: '820x1140', landscape: true }), { w: 1140, h: 820 })
   for (const bad of ['1x1', '99999x10', '820', 'A9', '820x', 'toString', null]) assert.equal(isPaper(bad), false, String(bad))
   assert.equal(paperSize({ ...a4, paper: 'A9' }), null)
+})
+
+// ── The strip: every page above one another ──
+const strip = (papers, current) => stripPages(papers.length, current, { ...a4, ...papers[current] }, (i) => papers[i] && { ...a4, ...papers[i] })
+const screen = { width: 1280, height: 820 }
+const room = { top: 70, right: 24, bottom: 60, left: 24 }
+
+test('strip: pages share one axis, one gap, and the current page is the origin', () => {
+  const pages = strip([{}, { paper: 'A5', landscape: true }, { paper: 'B5' }], 1)
+  assert.deepEqual([pages[1].x, pages[1].y], [0, 0])
+  for (const p of pages) near(p.x + p.w / 2, pages[1].w / 2)
+  for (let i = 1; i < pages.length; i++) near(pages[i].y - pages[i - 1].y - pages[i - 1].h, 48)
+})
+
+test('strip: a page whose paper arrives late never moves the current one', () => {
+  const late = stripPages(3, 2, a4, () => null)
+  const known = stripPages(3, 2, a4, (i) => (i === 0 ? { ...a4, paper: 'A5' } : a4))
+  assert.deepEqual([late[2], late[1]], [known[2], known[1]])
+  assert.notEqual(late[0].y, known[0].y)
+})
+
+test('strip: the page that fills most of the screen wins, a tie stays put', () => {
+  const pages = strip([{}, {}, {}], 0)
+  const main = (scrollY) => stripMain(pages, screen, room, { scrollX: 0, scrollY, zoom: 1 }, 0)
+  assert.deepEqual([main(70), main(-1000)], [0, 1])
+  // Two short pages, both wholly on screen
+  const small = strip([{ paper: '400x200' }, { paper: '400x200' }], 1)
+  assert.deepEqual([0, 1].map((now) => stripMain(small, screen, room, { scrollX: 0, scrollY: 400, zoom: 1 }, now)), [0, 1])
+})
+
+test('strip: resting between two pages is allowed, leaving the strip is not', () => {
+  const pages = strip([{}, {}, {}], 1)
+  const between = { scrollX: (1280 - pages[0].w) / 2, scrollY: -pages[1].h + 300, zoom: 1 }
+  assert.deepEqual(clampStrip(pages, screen, room, between), between)
+  near(clampStrip(pages, screen, room, { ...between, scrollY: 1e6 }).scrollY, stripHead(pages[0], screen, room, 1))
+  const last = pages.at(-1)
+  near(last.y + last.h + clampStrip(pages, screen, room, { ...between, scrollY: -1e6 }).scrollY, 820 - 60)
+})
+
+test('strip: a page that fits rests where turning rests, first and last alike', () => {
+  const pages = strip([{}, {}], 0)
+  const zoom = 0.4
+  const one = clampViewport(a4, { ...screen, zoom, scrollX: 0, scrollY: 1e6 }, null, { pads: room })
+  near(clampStrip(pages, screen, room, { zoom, scrollX: 0, scrollY: 1e6 }).scrollY, one.scrollY)
+  near(clampStrip(pages, screen, room, { zoom, scrollX: 0, scrollY: -1e6 }).scrollY + pages[1].y, one.scrollY)
+})
+
+test('strip: sideways a page that fits is centred, a wider one reaches both edges', () => {
+  const pages = strip([{}, { paper: 'A5' }], 0)
+  const x = (scrollX, zoom, across) => clampStrip(pages, screen, room, { scrollX, scrollY: 0, zoom }, 0, across).scrollX
+  for (const from of [-1e6, 0, 1e6]) near(x(from, 1), (1280 - pages[0].w) / 2)
+  near(x(1e6, 3) * 3, room.left)
+  near((x(-1e6, 3) + pages[0].w) * 3, 1280 - room.right)
+  // At rest the narrower page has its own edges
+  near((x(1e6, 3, 1) + pages[1].x) * 3, room.left)
+  near((x(-1e6, 3, 1) + pages[1].x + pages[1].w) * 3, 1280 - room.right)
+})
+
+test('strip: zooming out stops at the limit and keeps the middle of the screen', () => {
+  const pages = strip([{}, {}, {}], 1)
+  const from = { scrollX: 0, scrollY: 1500, zoom: 0.2 }
+  const to = clampStrip(pages, screen, room, from, 0.5)
+  assert.equal(to.zoom, 0.5)
+  near(820 / 2 / 0.2 - from.scrollY, 820 / 2 / 0.5 - to.scrollY)
+})
+
+test('strip: the same view, seen from another page and back', () => {
+  const papers = [{}, { paper: 'A5', landscape: true }, {}]
+  const from = { scrollX: 12.25, scrollY: -987.5, zoom: 0.73 }
+  const there = stripView(strip(papers, 0)[2], from)
+  const back = stripView(strip(papers, 2)[0], { scrollX: there.x, scrollY: there.y, zoom: there.z })
+  near(back.x, from.scrollX, 1e-9)
+  near(back.y, from.scrollY, 1e-9)
 })
