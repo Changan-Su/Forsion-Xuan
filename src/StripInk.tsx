@@ -42,17 +42,19 @@ export function StripInk({ api, store, theme, langCode, pages, ids, current, han
   const [pad, setPad] = useState<ExcalidrawImperativeAPI | null>(null)
   const [draws, setDraws] = useState(() => api.getAppState().activeTool.type === 'freedraw')
   const held = useRef(new Map<number, PointerEvent>())
-  const page = useRef<string | null>(null)
+  /** 正写着的这一笔归哪一页,和起笔那一刻那一页在哪:写到一半中间插进一页,坐标仍按起笔时的算。 */
+  const start = useRef<{ page: string; x: number; y: number } | null>(null)
   const after = useRef(0)
   const at = useRef<Camera | null>(null)
   const laid = useRef<readonly StripPage[] | null>(null)
 
-  const pageOf = (e: PointerEvent): string | null => {
+  const startAt = (e: PointerEvent): typeof start.current => {
     const st = api.getAppState()
     const z = st.zoom.value
     const [x, y] = [(e.clientX - st.offsetLeft) / z - st.scrollX, (e.clientY - st.offsetTop) / z - st.scrollY]
     const p = live.current.pages().find((p) => p.index !== live.current.current() && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)
-    return p ? live.current.ids()[p.index] ?? null : null
+    const page = p && live.current.ids()[p.index]
+    return p && page !== undefined ? { page, x: p.x, y: p.y } : null
   }
 
   useLayoutEffect(() => {
@@ -72,13 +74,12 @@ export function StripInk({ api, store, theme, langCode, pages, ids, current, han
       window.clearTimeout(after.current)
       after.current = 0
       if (held.current.size) return
-      const id = page.current
-      page.current = null
+      const at = start.current
+      start.current = null
       const known = new Set(store.shown().map((k) => k.element.id))
-      const i = id === null ? -1 : live.current.ids().indexOf(id)
-      const r = live.current.pages().find((p) => p.index === i)
-      const fresh = id === null || !r || !keep ? [] : pad.getSceneElements().filter((e): e is ExcalidrawElement => e.type === 'freedraw' && !known.has(e.id))
-      for (const e of fresh) store.add({ page: id!, element: { ...e, x: e.x - r!.x, y: e.y - r!.y } })
+      const i = at ? live.current.ids().indexOf(at.page) : -1
+      const fresh = !at || i < 0 || !keep ? [] : pad.getSceneElements().filter((e): e is ExcalidrawElement => e.type === 'freedraw' && !known.has(e.id))
+      for (const e of fresh) store.add({ page: at!.page, element: { ...e, x: e.x - at!.x, y: e.y - at!.y } })
       draw()
       if (fresh.length) live.current.onStroke(i)
     }
@@ -120,15 +121,18 @@ export function StripInk({ api, store, theme, langCode, pages, ids, current, han
     hand.current.place({ scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value }, false)
     store.onChange = draw
     draw()
+    // 同一种指针又来了一个主触点 = 前一个早抬起了,只是抬起没传到。先收掉,不然后面的笔都算在它那一页,画布也一直等它停笔
+    const stale = (e: PointerEvent): void => { if (e.isPrimary && [...held.current.values()].some((h) => h.isPrimary && h.pointerType === e.pointerType)) hand.current?.finish() }
     const down = (e: PointerEvent): void => {
       if (after.current) settle()
-      if (!held.current.size) page.current = pageOf(e)
+      if (!held.current.size) start.current = startAt(e)
       held.current.set(e.pointerId, e)
     }
     const move = (e: PointerEvent): void => { if (held.current.has(e.pointerId)) held.current.set(e.pointerId, e) }
     // 引擎在自己的 pointerup 里收笔,排在后面
     const up = (e: PointerEvent): void => { if (held.current.delete(e.pointerId) && !held.current.size) after.current = window.setTimeout(settle) }
     const lost = (): void => { if (held.current.size) hand.current?.finish() }
+    window.addEventListener('pointerdown', stale, true)
     el.addEventListener('pointerdown', down, true)
     window.addEventListener('pointermove', move, true)
     window.addEventListener('pointerup', up, true)
@@ -144,11 +148,13 @@ export function StripInk({ api, store, theme, langCode, pages, ids, current, han
     const offMain = api.onChange((_els, st) => sync(st))
     const offPad = pad.onChange((_els, st) => tellPenSeen(st, api))
     return () => {
+      if (held.current.size || after.current) hand.current?.finish() // 写到一半收笔画布就没了(改成只读、换回左右翻):这一笔照样算
       unplace()
       offMain()
       offPad()
       window.clearTimeout(after.current)
       store.onChange = () => {}
+      window.removeEventListener('pointerdown', stale, true)
       el.removeEventListener('pointerdown', down, true)
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerup', up, true)

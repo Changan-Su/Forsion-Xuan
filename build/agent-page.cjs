@@ -174,7 +174,7 @@ async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(
         const { useState, useRef, createElement: h } = H.React
         if (window.__canvasRoot) window.__canvasRoot.unmount()
         const base = { gridH: 32, gridV: 0, paper: 'A4', landscape: false, flow: 'v', gridOpacity: 100, gridDir: 'both', pageFirst: 0, pageLast: 0, pattern: null, ...o.settings }
-        const book = window.__book = { pages: scenes.map((scene, i) => ({ id: 'p' + i, scene, settings: { ...base, ...(o.papers && o.papers[i]) } })), at: o.at ?? 0, layers: [], saves: [], viewports: [], overview: 0, images: {}, ranges: [], goes: [], inks: [], options: o }
+        const book = window.__book = { pages: scenes.map((scene, i) => ({ id: 'p' + i, scene, settings: { ...base, ...(o.papers && o.papers[i]) } })), at: o.at ?? 0, layers: [], saves: [], viewports: [], overview: 0, images: {}, ranges: [], goes: [], inks: [], flushes: new Set(), made: scenes.length, options: o }
         const image = async (p) => { const b = await window.__xuan.pages.image(p.scene, p.settings, { width: 794 }); return b && URL.createObjectURL(b) }
         for (const p of book.pages) p.image = await image(p)
         /** The page's picture is behind what is written on it, until it is drawn again. */
@@ -237,6 +237,7 @@ async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(
                       page: (n) => face(book.pages[n]),
                       onRange: (first, last) => { book.ranges.push([first, last]) },
                       onGo: (to, view) => go(l.id, to, view),
+                      registerFlush: (flush) => { book.flushes.add(flush); return () => book.flushes.delete(flush) },
                       onInk: async (n, elements) => {
                         book.inks.push([n, elements.map(e => e.id)])
                         const q = book.pages[n]
@@ -257,7 +258,7 @@ async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(
                     prev: face(book.pages[i - 1]), next: face(book.pages[i + 1]),
                     onTurn: (d, view) => go(l.id, i + d, view),
                   }),
-                  onAdd: (view) => { if (o.refuse) return false; book.pages.push({ id: 'p' + book.pages.length, scene: { type: 'excalidraw', version: 2, elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} }, settings: { ...p.settings } }); return go(l.id, book.pages.length - 1, view) },
+                  onAdd: (view) => { if (o.refuse) return false; book.pages.push({ id: 'p' + book.made++, scene: { type: 'excalidraw', version: 2, elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} }, settings: { ...p.settings } }); return go(l.id, book.pages.length - 1, view) },
                   onOverview: () => { book.overview++ },
                   onReady: () => { setLayers(ls => {
                     const top = ls.at(-1)

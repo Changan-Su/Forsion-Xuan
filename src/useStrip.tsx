@@ -73,7 +73,10 @@ export function useStrip({ api, hostRef, root, inkHost, canWrite, theme, langCod
 
   /** 读过一次的页放掉以后还记得它的纸:换成别的大小会让后面所有的页挪位置。 */
   const known = useRef(new Map<string, BoardSettings>())
-  const idsOf = useCallback((): readonly string[] => live.current.book?.strip?.ids ?? [], [])
+  // 换回左右翻的那一刻 strip 已经没了,手里的笔还要有地方交
+  const lastStrip = useRef(book?.strip)
+  lastStrip.current = book?.strip ?? lastStrip.current
+  const idsOf = useCallback((): readonly string[] => lastStrip.current?.ids ?? [], [])
   const faceOf = useCallback((i: number): BookFace => {
     const { book: b, settings: own } = live.current
     const face = b && i < b.count ? b.strip?.page(i) : null
@@ -86,10 +89,9 @@ export function useStrip({ api, hostRef, root, inkHost, canWrite, theme, langCod
   ink.current ??= new InkStore(
     (id) => live.current.book?.strip?.page(idsOf().indexOf(id)) ?? null,
     async (id, elements) => {
-      const { book: b } = live.current
-      if (!b?.strip) return false
-      const i = b.strip.ids.indexOf(id)
-      return i < 0 || await b.strip.onInk(i, elements) // 那一页已经删掉了:笔跟着它走
+      const strip = lastStrip.current
+      const i = strip ? strip.ids.indexOf(id) : -1
+      return i >= 0 && await strip!.onInk(i, elements)
     },
   )
 
@@ -153,7 +155,9 @@ export function useStrip({ api, hostRef, root, inkHost, canWrite, theme, langCod
   useLayoutEffect(() => {
     const was = lastIds.current
     lastIds.current = ids
-    if (was && ids && was !== ids && was.some((id, i) => id !== ids[i])) scroller.current?.renumber((i) => (i < was.length ? ids.indexOf(was[i]) : i))
+    if (!was || !ids || was === ids || was.every((id, i) => id === ids[i])) return
+    scroller.current?.renumber((i) => (i < was.length ? ids.indexOf(was[i]) : i))
+    ink.current.keep(ids)
   }, [ids])
 
   const facesRef = useRef(new Map<number, HTMLDivElement>())
@@ -185,10 +189,17 @@ export function useStrip({ api, hostRef, root, inkHost, canWrite, theme, langCod
     inkHand.current?.finish()
     void ink.current.save()
   }, [])
+  // 收笔画布拿掉了(只读、睡下、换回左右翻):它收的最后一笔已经记下,没有画布会来取了
+  useLayoutEffect(() => {
+    if (awake && canWrite) return () => void ink.current.save()
+  }, [awake, canWrite])
+  const registerFlush = book?.strip?.registerFlush
+  useLayoutEffect(() => registerFlush?.(flush), [registerFlush, flush])
   useEffect(() => {
     const host = hostRef.current
     if (!awake || !host) return
     const hidden = (): void => { if (document.hidden) flush() }
+    ink.current.clock = () => api?.getSceneElementsIncludingDeleted().reduce((n, e) => n + e.version, 0) ?? 0
     // 笔还没交到那一页的画布手里:撤销的就是它
     const take = (e: Event): void => {
       if (!ink.current.undo()) return
@@ -209,7 +220,7 @@ export function useStrip({ api, hostRef, root, inkHost, canWrite, theme, langCod
       window.removeEventListener('keydown', key, true)
       host.removeEventListener('click', click, true)
     }
-  }, [awake, flush, hostRef])
+  }, [api, awake, flush, hostRef])
 
   const handle = useRef<StripHandle>({
     hold: (view) => {

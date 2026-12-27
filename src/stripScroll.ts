@@ -365,7 +365,7 @@ export class StripScroller {
       if (this.asked.page < 0) {
         this.asked.carry.dead = true
         this.asked = null
-      }
+      } else this.asked.carry.from = to(this.asked.carry.from)
     }
     if (this.heading) {
       this.heading.page = to(this.heading.page)
@@ -505,6 +505,7 @@ export class StripScroller {
   press(e: PointerEvent): boolean {
     if (this.replaying || !this.onBoard(e.target as Element)) return false
     const touch = e.pointerType === 'touch'
+    if (e.isPrimary) this.outside = null // 上一次的抬起没传到
     if (touch) {
       if (e.isPrimary) this.touches.clear() // 主触点按下 = 屏幕上没有别的手指
       this.touches.add(e.pointerId)

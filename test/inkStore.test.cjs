@@ -81,3 +81,18 @@ test('ink: the layer covers the picture pages only', () => {
   assert.equal(inkClip(pages, 1, { scrollX: 5, scrollY: 20, zoom: 2 }), 'path("M10 -180h160v200h-160Z M30 260h120v180h-120Z")')
   assert.equal(inkClip(pages.slice(1, 2), 1, { scrollX: 0, scrollY: 0, zoom: 1 }), 'path("M0 0Z")')
 })
+
+test('ink: a page that is gone takes its ink along, so it is not there when the page comes back', async () => {
+  const { store, ids } = setup()
+  store.add(ink('b', '1'))
+  store.add(ink('c', '2'))
+  store.take()
+  store.add(ink('b', '3'))
+  let drawn = 0
+  store.onChange = () => { drawn++ }
+  store.keep(['a', 'c'])
+  assert.equal(ids(store.shown()), '2')
+  assert.equal(drawn, 1)
+  store.keep(['a', 'c'])
+  assert.equal(drawn, 1, 'nothing changed')
+})

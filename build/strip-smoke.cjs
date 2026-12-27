@@ -412,6 +412,14 @@ async function halves(t, n = 3, opts = {}) {
   await t.clear()
   return k
 }
+/** As far out as it goes. */
+const zoomOut = async (t) => {
+  await t.page.mouse.move(t.size.width / 2, t.size.height / 2)
+  await t.page.keyboard.down('Control')
+  for (let i = 0; i < 12; i++) { await t.page.mouse.wheel(0, 120); await t.page.waitForTimeout(30) }
+  await t.page.keyboard.up('Control')
+  await t.rest()
+}
 const flat = (x, y, n = 14) => Array.from({ length: n }, (_, i) => [x + i * 6, y + (i % 3)])
 /** Ink on both sides of the gap, in places no other stroke uses. */
 const UPPER = [420, 1050]
@@ -523,7 +531,9 @@ async function renumber(t) {
   const { page } = t
   const shift = (how) => page.evaluate((how) => {
     const b = window.__book
-    if (how === 'insert') { b.pages.unshift({ id: 'x', scene: { ...b.pages[0].scene, elements: [] }, settings: { ...b.pages[0].settings }, image: null }); b.at++ }
+    const blank = { id: 'x', scene: { ...b.pages[0].scene, elements: [] }, settings: { ...b.pages[0].settings }, image: null }
+    if (how === 'insert') { b.pages.unshift(blank); b.at++ }
+    else if (how === 'between') b.pages.splice(1, 0, blank)
     else b.pages.splice(1, 1)
     b.tick()
   }, how)
@@ -544,6 +554,14 @@ async function renumber(t) {
   await page.waitForTimeout(1500)
   const b = await onIds()
   check(t.name('nor does it take a stroke still being written'), b.p1 === 1 && !b.p0 && !b.x && !b.p2, JSON.stringify(b))
+  await halves(t, 3, { delay: 600 })
+  const between = await t.pen(flat(...spotOn(await t.now(), 1, LOWER)))
+  await shift('between')
+  await between()
+  await t.rest()
+  await page.waitForTimeout(1500)
+  const p1 = (await t.written())[2]
+  check(t.name('a page put in between leaves the stroke where it was written'), p1.length === 1 && Math.abs(p1[0].x - LOWER[0]) < 4 && Math.abs(p1[0].y - LOWER[1]) < 4, JSON.stringify([await onIds(), p1]))
   await halves(t, 3, { delay: 600 })
   await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
   await page.waitForTimeout(400)
@@ -579,6 +597,21 @@ async function leave(t) {
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
   await page.waitForTimeout(200)
   check(t.name('so does the page being hidden'), (await t.written())[1].length === 1, JSON.stringify(await inks()))
+  await halves(t, 3, { delay: 5000 })
+  const spot = spotOn(await t.now(), 1, LOWER)
+  await (await t.pen(flat(...spot)))()
+  await page.waitForTimeout(30)
+  await t.pen(flat(spot[0], spot[1] + 40)) // never lifted
+  const given = await page.evaluate(() => { for (const f of window.__book.flushes) f(); return window.__book.inks.flatMap(([n, ids]) => ids.map(() => n)) })
+  await page.waitForTimeout(200)
+  check(t.name('the host asks for the ink and has it before the call returns'), String(given) === '1,1' && (await t.written())[1].length === 2, JSON.stringify([given, (await t.written()).map((p) => p.length)]))
+  await page.mouse.up().catch(() => {})
+  await halves(t, 3, { delay: 5000 })
+  await t.pen(flat(...spotOn(await t.now(), 1, LOWER))) // never lifted
+  await page.evaluate(() => { window.__book.options.strip = false; window.__book.tick() })
+  await page.waitForTimeout(300)
+  check(t.name('turning pages sideways again in the middle of a stroke keeps it'), (await t.written())[1].length === 1, JSON.stringify([await inks(), (await t.written()).map((p) => p.length)]))
+  await page.mouse.up().catch(() => {})
   await halves(t, 3, { refuse: true, inkFails: 1 })
   await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
   await page.waitForTimeout(900)
@@ -699,6 +732,31 @@ async function hands(t) {
   await page.waitForFunction(() => window.__book.layers.findLast((l) => l.ready && !l.asleep).id === 'p0', null, { timeout: 6000 })
   const held = await page.evaluate(() => [...[...document.querySelectorAll('.layer')].findLast((l) => l.style.opacity === '1').querySelectorAll('.amx-tool[aria-pressed="true"]')].map((b) => b.title))
   check(t.name('a canvas that wakes has the tool of the one before'), held.some((x) => x.startsWith('Eraser')) && !held.some((x) => x.startsWith('Draw')), JSON.stringify(held))
+  // The system swallowed a lift. The next stroke is its own, on its own page
+  await t.open(3, { at: 1, papers: [{}, { paper: 'A5', landscape: true }, {}] })
+  await zoomOut(t)
+  await t.to(1, size.height / 2 - (await t.now()).pages[1].h / 2)
+  await t.rest()
+  await t.tool('Draw')
+  const three = await t.now()
+  await t.pen(flat(...spotOn(three, 0, [420, 1040]))) // never lifted
+  await (await t.pen(flat(...spotOn(three, 2, [420, 90]))))()
+  await page.waitForTimeout(900)
+  await t.rest()
+  const both = (await t.written()).map((p) => p.length)
+  check(t.name('a lift that never came does not drag the next stroke along'), three.own === 1 && String(both) === '1,0,1' && (await t.now()).own === 2, JSON.stringify([three.own, both, (await t.now()).own]))
+  // Undo takes back the last thing done, also when an earlier stroke still waits for its canvas
+  await halves(t, 3, { delay: 5000 })
+  await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
+  await page.waitForTimeout(60)
+  await (await t.pen(flat(...spotOn(await t.now(), 0, UPPER))))()
+  await page.waitForTimeout(60)
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await page.waitForTimeout(100)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await page.waitForTimeout(200)
+  const left = (await t.written()).map((p) => p.length)
+  check(t.name('undo takes back the last stroke, not one waiting on another page'), String(left) === '0,1,0', JSON.stringify(left))
 }
 
 /** Reading back and forth gives the host nothing to write: a canvas reports whenever its view changes, always with the same text. */

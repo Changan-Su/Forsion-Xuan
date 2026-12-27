@@ -2,7 +2,7 @@
  *
  *  不变量:
  *  - 一笔归起笔那一页,坐标在收笔那一刻就换成那一页自己的。认页认 id,不认页码:前面插页、删页以后也不会写到别的页上。
- *  - 一笔要么在这里等着(`waiting`),要么已经有人负责存它:那一页的画布取走了,或者宿主写进文件了。没有第三种。
+ *  - 一笔要么在这里等着(`waiting`),要么已经有人负责存它:那一页的画布取走了,或者宿主写进文件了。没有第三种,除非那一页被删掉。
  *  - 有人负责以后还照样显示,直到那一页的图里有了它:中间不能有一眼是空的。
  *  - 同一笔可能交出去两次(宿主说没存成、画布没来得及换上),收的那边按元素 id 去重。 */
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
@@ -13,27 +13,31 @@ interface Kept extends PageInk {
   state: 'waiting' | 'storing' | 'safe'
   /** 交出去那一刻这一页的图。换了一张新的、又不算旧,就是有它了。 */
   image?: string
+  /** 写下它的那一刻主画布的内容是第几版。 */
+  at: number
 }
 
 export class InkStore {
   private list: Kept[] = []
   /** 要显示的变了。 */
   onChange: () => void = () => {}
+  /** 主画布的内容现在是第几版。 */
+  clock: () => number = () => 0
 
   constructor(private readonly face: (page: string) => BookFace | null, private readonly store: (page: string, elements: readonly ExcalidrawElement[]) => Promise<boolean>) {}
 
   add(ink: PageInk): void {
     if (this.list.some((k) => k.element.id === ink.element.id)) return
-    this.list.push({ ...ink, state: 'waiting' })
+    this.list.push({ ...ink, state: 'waiting', at: this.clock() })
     this.onChange()
   }
   /** 还没有人负责存的。 */
   waiting(): PageInk[] { return this.list.filter((k) => k.state === 'waiting') }
   shown(): readonly PageInk[] { return this.list }
-  /** 撤销:还没交出去的最后一笔。 */
+  /** 撤销:还没交出去的最后一笔。它之后主画布又改过,就轮不到它,主画布自己撤销。 */
   undo(): boolean {
     const i = this.list.findLastIndex((k) => k.state === 'waiting')
-    if (i < 0 || i !== this.list.length - 1) return false
+    if (i < 0 || i !== this.list.length - 1 || this.list[i].at !== this.clock()) return false
     this.list.splice(i, 1)
     this.onChange()
     return true
@@ -54,6 +58,13 @@ export class InkStore {
       try { ok = await this.store(page, kept.map((k) => k.element)) === true } catch { /* 和没存成一样:留着,下次再交 */ }
       this.mark(kept, ok ? 'safe' : 'waiting')
     }))
+  }
+  /** 只剩这些页了。没了的页上的笔跟着走:页要是又回来,那几笔不在它的文件里,不能还画着。 */
+  keep(pages: readonly string[]): void {
+    const left = this.list.filter((k) => pages.includes(k.page))
+    if (left.length === this.list.length) return
+    this.list = left
+    this.onChange()
   }
   /** 图里已经有了的不用再画。 */
   settle(current: string | undefined): void {

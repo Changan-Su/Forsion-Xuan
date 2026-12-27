@@ -90,6 +90,10 @@ export interface BookStrip {
    *  after what the page already holds. The same element may be offered twice: an id the page already has changes nothing.
    *  Resolves true once they are safe; false or a throw keeps them here and they are offered again. */
   onInk(i: number, elements: readonly unknown[]): Promise<boolean>
+  /** Takes a function that hands over all ink still waiting here, the stroke being written included: onInk has been called for
+   *  it when the function returns. Call it before page files are read, closed or removed (quitting, another vault, deleting,
+   *  copying or exporting a page). Returns how to unregister. Pass the same function every time. */
+  registerFlush?(flush: () => void): () => void
 }
 
 export interface BookProps {
