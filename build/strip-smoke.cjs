@@ -475,6 +475,20 @@ async function ink(t) {
   const u = await t.written()
   check(t.name('undo takes back one stroke, the last one'), u[1].length === 2 && Math.abs(u[1].at(-1).y - LOWER[1] - 60) < 4 && (await page.evaluate(() => window.__book.pages[1].scene.elements.filter((e) => /^p1/.test(e.id) && !e.isDeleted).length)) === 12, JSON.stringify(u[1]))
   // Straight away: the stroke has not reached the other canvas yet. The button is only alive once page 1 has something to undo
+  // The next canvas is mounted and waits for the picture of the page it leaves: until it takes over, the pen is still the old one's
+  await halves(t, 3, { pictureDelay: 1500 })
+  await (await t.pen(flat(...spotOn(await t.now(), 0, UPPER))))()
+  await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
+  await page.waitForFunction(() => window.__book.layers.length === 2 && document.querySelector('.layer:last-child canvas.interactive'), null, { timeout: 5000 })
+  await page.waitForTimeout(250)
+  const mid = await t.now()
+  await (await t.pen(flat(...spotOn(mid, 0, [420, 1080]))))()
+  await page.waitForTimeout(60)
+  const held = await t.written()
+  check(t.name('a canvas on its way takes no pen'), mid.own === 0 && mid.layers === 2 && (await t.now()).own === 0 && held[0].length === 2, JSON.stringify([mid.own, mid.layers, held.map((p) => p.length)]))
+  await t.rest()
+  await page.waitForTimeout(400)
+  check(t.name('and nothing written meanwhile is lost'), String((await t.written()).map((p) => p.length)) === '2,1,0', JSON.stringify((await t.written()).map((p) => p.length)))
   await halves(t, 3, { delay: 600 })
   await (await t.pen(flat(...spotOn(await t.now(), 0, UPPER))))()
   await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
@@ -674,6 +688,17 @@ async function hands(t) {
   await page.waitForTimeout(500)
   check(t.name('the eraser does nothing to a picture'), await count() === was, `${was} → ${await count()} ${JSON.stringify([s, row, (await t.now()).own, (await t.now()).goes])}`)
   void size
+  // Page 1 fell asleep with the pen in hand. What is in hand now goes along when it wakes
+  await halves(t)
+  await (await t.pen(flat(...spotOn(await t.now(), 0, UPPER))))()
+  await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
+  await page.waitForFunction(() => window.__book.layers.some((l) => l.asleep), null, { timeout: 6000 })
+  await page.waitForTimeout(500)
+  await t.tool('Eraser')
+  await page.mouse.click(...spotOn(await t.now(), 0, [420, 1000])) // with this tool a click on a picture goes to that page
+  await page.waitForFunction(() => window.__book.layers.findLast((l) => l.ready && !l.asleep).id === 'p0', null, { timeout: 6000 })
+  const held = await page.evaluate(() => [...[...document.querySelectorAll('.layer')].findLast((l) => l.style.opacity === '1').querySelectorAll('.amx-tool[aria-pressed="true"]')].map((b) => b.title))
+  check(t.name('a canvas that wakes has the tool of the one before'), held.some((x) => x.startsWith('Eraser')) && !held.some((x) => x.startsWith('Draw')), JSON.stringify(held))
 }
 
 /** Reading back and forth gives the host nothing to write: a canvas reports whenever its view changes, always with the same text. */
