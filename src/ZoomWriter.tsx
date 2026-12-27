@@ -18,6 +18,7 @@ import { keepBoardPlace } from './boardPlace'
 import type { BookView } from './canvasTypes'
 import { paperSize, type BoardSettings } from './geometry'
 import { paperInk, type PaperInk } from './paperInk'
+import { penFollower, tellPenSeen } from './penFollow'
 import { ADVANCE_WAIT, advance, homeSpot, keepOnPage, newLine, openingSpot, regionSize, type ZoomRegion, type ZoomSpot } from './zoomWrite'
 
 registerMessages({
@@ -32,13 +33,6 @@ export type ZoomStart = ZoomSpot | 'home'
 /** 翻页时把「开着、停在哪」带给下一页的画布。键是交给宿主的那个画面对象,宿主要原样交回来;换成副本就当面板没开。 */
 export const zoomCarry = new WeakMap<BookView, ZoomStart>()
 
-/** 主画布选着笔或橡皮时,格子的笔照抄这些字段。选着别的工具时不抄,格子接着用刚才那支笔。 */
-const PEN_KEYS = [
-  'currentItemStrokeColor', 'currentItemBackgroundColor', 'currentItemFillStyle', 'currentItemStrokeWidth', 'currentItemStrokeWidthKey',
-  'currentItemStrokeStyle', 'currentItemStrokeVariability', 'currentItemRoughness', 'currentItemOpacity', 'currentStrokeOptions',
-] as const
-/** 这几样不管什么工具都照抄。 */
-const BOARD_KEYS = ['penMode', 'penDetected', 'viewBackgroundColor'] as const
 type AppPatch = Pick<AppState, keyof AppState>
 type Elements = readonly ExcalidrawElement[]
 /** 引擎会就地改元素,所以记值,不记对象。 */
@@ -266,14 +260,9 @@ export function ZoomWriter(props: ZoomWriterProps): React.JSX.Element {
   // 主画布 → 格子:笔的样子、撤销、别的设备写进来的内容
   useEffect(() => {
     if (!pad) return
-    const last = new Map<string, unknown>()
+    const follow = penFollower(pad)
     const sync = (st: AppState): void => {
-      const tools = st.activeTool.type === 'freedraw' || st.activeTool.type === 'eraser'
-      const keys = [...BOARD_KEYS, ...(tools || !last.size ? PEN_KEYS : [])].filter((k) => !last.has(k) || last.get(k) !== st[k])
-      if (keys.length) {
-        for (const k of keys) last.set(k, st[k])
-        pad.updateScene({ appState: Object.fromEntries(keys.map((k) => [k, st[k]])) as unknown as AppPatch, captureUpdate: CaptureUpdateAction.NEVER })
-      }
+      follow(st)
       if (st.cursorButton === 'down' || st.newElement || writing.current) return
       commit()
       pull()
@@ -287,9 +276,7 @@ export function ZoomWriter(props: ZoomWriterProps): React.JSX.Element {
     if (!pad) return
     return pad.onChange((_els, st) => {
       if (st.cursorButton === 'down' || st.newElement) return
-      if (st.penDetected && !api.getAppState().penDetected) {
-        api.updateScene({ appState: { penDetected: true, penMode: st.penMode } as unknown as AppPatch, captureUpdate: CaptureUpdateAction.NEVER })
-      }
+      tellPenSeen(st, api)
       if (!writing.current) commit()
     })
   }, [api, pad, commit, writing])

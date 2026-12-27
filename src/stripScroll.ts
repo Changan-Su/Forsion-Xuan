@@ -6,11 +6,14 @@
  *     引擎每重画一次要 50 毫秒以上,一笔都不能让它在途中画。
  *  2. shift 只由 `commit` 还给引擎,在同一个任务里做完(flushSync:引擎的画布在那里面就画好了),所以没有哪一帧两边对不上。
  *  3. shift 不为零、或者正在滑,引擎收不到任何按下;要交给它的按下,先 commit。
- *  4. 换画布期间旧画布照常能滚能写。新画布等它停住,取它那一刻的画面接上;谁先谁后只看 `busy`,不靠计时。 */
+ *  4. 换画布期间旧画布照常能滚能写。新画布等它停住,取它那一刻的画面接上;谁先谁后只看 `busy`,不靠计时。
+ *  5. 笔落在图片页上,由盖在那里的收笔画布接(StripInk);当前页的画布永远收不到别的页的笔。 */
 import { flushSync } from 'react-dom'
 import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import { CaptureUpdateAction } from './forkRuntime'
 import type { BookView } from './canvasTypes'
+import type { StripInkHand } from './StripInk'
+import type { PageInk } from './inkStore'
 import { clampStrip, stripHead, stripMain, stripShown, stripView, type Camera, type StripPage } from './book'
 import { PAGE_GAP, type Pads } from './geometry'
 import { fingerPans, forwardTouch } from './penInput'
@@ -25,6 +28,8 @@ const PULL_SHOWN = 0.3
 const SLIDE_MS = 220
 /** 宿主这么久还没把画布换上来,下次停住时再问一遍。 */
 const ASK_AGAIN_MS = 8000
+/** 离笔这么久才换画布:连着写字时,两笔之间不换。 */
+const PEN_QUIET_MS = 300
 
 /** 旧画布交给新画布的东西,以交给宿主的那个 `view` 对象为键。 */
 export interface StripCarry {
@@ -34,6 +39,10 @@ export interface StripCarry {
   view(): BookView
   /** 已经改去别的页:这块画布不用接手了。 */
   dead: boolean
+  /** 旧画布是哪一页。 */
+  from: number
+  /** 写在图片页上、还没人存的笔,全拿走。从此由新画布负责。 */
+  take(): PageInk[]
 }
 export const stripCarry = new WeakMap<BookView, StripCarry>()
 
@@ -49,6 +58,13 @@ export interface StripPort {
   /** 放大书写的格子里正写着一笔。 */
   locked(): boolean
   isTyping(el: Element): boolean
+  /** 现在的工具落笔会写出笔迹。 */
+  writes(): boolean
+  /** 收笔画布;还没装好、只读时没有。 */
+  ink(): StripInkHand | null
+  takeInk(): PageInk[]
+  /** 这一页换不上来了:等着它的笔交给宿主存。 */
+  onStuck(page: number): void
   /** 引擎自己带动画地挪过去(要改缩放时只能这样)。 */
   glideEngine(to: Camera, done: () => void): void
   reducedMotion(): boolean
@@ -84,9 +100,10 @@ export class StripScroller {
   /** 页带自己收着的那根手指(或拿着抓手的鼠标、笔)。 */
   private finger: Finger | null = null
   /** 按在别的页或缝里的笔和鼠标:不给任何画布,抬起时没挪动就是「去那一页」。 */
-  private outside: { id: number; x: number; y: number; page: number | null } | null = null
+  private outside: { id: number; x: number; y: number; page: number | null; last: PointerEvent } | null = null
   /** 按在屏幕上的所有手指,交给引擎的也算。 */
   private touches = new Set<number>()
+  private pens = new Set<number>()
   private frame = 0
   private timer = 0
   private committing = false
@@ -104,6 +121,10 @@ export class StripScroller {
   private asked: { page: number; carry: StripCarry; since: number; turning: boolean } | null = null
   private engineAt: Camera | null = null
   private restedAt: Camera | null = null
+  private inkTimer = 0
+  /** 刚在哪一页写过,等停笔。 */
+  private wroteOn: number | null = null
+  private penUpAt = 0
   private shownKey = ''
   private readonly off: (() => void)[] = []
 
@@ -122,6 +143,7 @@ export class StripScroller {
     const lost = (): void => {
       this.space = false
       this.touches.clear()
+      this.pens.clear()
       this.finger = this.outside = null
       this.setPull(0)
       this.arm()
@@ -133,6 +155,7 @@ export class StripScroller {
   /** `keep` = 画布还留着,只是不再上下滚了。 */
   dispose(keep: boolean): void {
     this.stop()
+    clearTimeout(this.inkTimer)
     for (const f of this.off) f()
     if (this.asked) this.asked.carry.dead = true
     if (!keep) return
@@ -179,6 +202,7 @@ export class StripScroller {
     const away = !!(x || y)
     const value = away ? `${x}px ${y}px` : ''
     for (const el of this.port.host.querySelectorAll<HTMLElement>('[data-strip-move], canvas.excalidraw__canvas, .excalidraw__embeddable-container')) {
+      if (el.parentElement?.closest('.amx-strip-ink')) continue // 收笔画布整块一起挪
       if (el.style.translate !== value) el.style.translate = value
     }
     this.port.host.toggleAttribute('data-strip-scrolling', away)
@@ -193,6 +217,7 @@ export class StripScroller {
       flushSync(() => this.port.api.updateScene({ appState: { scrollX: to.scrollX, scrollY: to.scrollY }, captureUpdate: CaptureUpdateAction.NEVER }))
     } finally { this.committing = false }
     this.engineAt = this.engine()
+    this.port.ink()?.place(this.engineAt, true)
     this.paint()
   }
   announce(): void {
@@ -231,7 +256,7 @@ export class StripScroller {
   /** 正写着、正拖着元素。 */
   private working(): boolean {
     const st = this.port.api.getAppState()
-    return !!st.newElement || !!st.selectionElement || !!st.selectedElementsAreBeingDragged || !!st.resizingElement || !!st.isRotating || this.port.locked()
+    return !!st.newElement || !!st.selectionElement || !!st.selectedElementsAreBeingDragged || !!st.resizingElement || !!st.isRotating || this.port.locked() || !!this.port.ink()?.writing()
   }
   private typing(): HTMLElement | null {
     const el = document.activeElement
@@ -281,7 +306,7 @@ export class StripScroller {
   // ── 换画布 ──
   /** 新画布什么时候可以接手(见 StripCarry)。 */
   private busy(): boolean {
-    return !!this.finger || !!this.outside || this.touches.size > 0 || !!this.frame || !!this.timer || !!this.heading || this.pressed() || this.working() || !!this.typing()
+    return !!this.finger || !!this.outside || this.touches.size > 0 || !!this.frame || !!this.timer || !!this.heading || this.pressed() || this.working() || !!this.typing() || performance.now() - this.penUpAt < PEN_QUIET_MS
   }
   /** 正按读者的吩咐去另一页。这一页的放大书写先不收字。 */
   get turning(): boolean { return !!this.heading || !!this.asked?.turning }
@@ -294,17 +319,21 @@ export class StripScroller {
     const view = stripView(at, this.live())
     const carry: StripCarry = {
       dead: false,
+      from: this.port.current(),
+      take: () => this.port.takeInk(),
       busy: () => this.busy(),
-      view: () => stripView(this.pages().find((p) => p.index === page) ?? at, this.live()),
+      view: () => stripView(this.pages().find((p) => p.index === asked.page) ?? at, this.live()),
     }
     stripCarry.set(view, carry)
     if (this.asked && this.asked.page !== page) this.asked.carry.dead = true
-    const asked = this.asked = { page, carry, since: performance.now(), turning }
+    const asked: NonNullable<StripScroller['asked']> = this.asked = { page, carry, since: performance.now(), turning }
+    window.setTimeout(() => { if (this.asked === asked) this.port.onStuck(asked.page) }, ASK_AGAIN_MS)
     leave(view)
     const no = (): void => {
       if (this.asked !== asked) return
       carry.dead = true
       this.asked = null
+      this.port.onStuck(asked.page)
       if (this.extra) {
         this.extra = false
         this.moved = false
@@ -313,6 +342,38 @@ export class StripScroller {
       }
     }
     void new Promise<boolean | void>((answer) => answer(this.extra ? this.port.onAdd(view) : this.port.onGo(page, view))).then((ok) => { if (ok === false) no() }, no)
+  }
+  /** 在图片页上写完了一笔。停笔一会儿就把那一页换成画布,哪怕它占屏不多:接下来多半还写在那里。 */
+  wrote(page: number): void {
+    clearTimeout(this.inkTimer)
+    this.wroteOn = page
+    this.inkTimer = window.setTimeout(() => {
+      const to = this.wroteOn
+      if (to === null) return
+      if (this.finger || this.touches.size || this.frame || this.timer || this.working()) return this.wrote(to)
+      this.wroteOn = null
+      this.moved = false
+      if (to !== this.port.current()) this.ask(to, this.port.leaving(), false)
+    }, PEN_QUIET_MS)
+  }
+  /** 插页、删页、换顺序以后,记着的页码换成新的。`to` 返回 -1 = 那一页没了。 */
+  renumber(to: (page: number) => number): void {
+    if (this.asked) {
+      this.asked.page = to(this.asked.page)
+      if (this.asked.page < 0) {
+        this.asked.carry.dead = true
+        this.asked = null
+      }
+    }
+    if (this.heading) {
+      this.heading.page = to(this.heading.page)
+      if (this.heading.page < 0) this.heading = null
+    }
+    if (this.wroteOn !== null) this.wroteOn = to(this.wroteOn)
+    if (this.wroteOn === -1) this.wroteOn = null
+    this.outside = null
+    this.shownKey = ''
+    this.announce()
   }
   /** 又回到自己这一页:在路上的那块不要了。 */
   private stay(): void {
@@ -326,8 +387,22 @@ export class StripScroller {
   /** 画布摆好了,从现在起是读者的。 */
   start(): void {
     this.placed = true
+    this.asked = null
+    this.moved = false
     this.engineAt = this.restedAt = this.engine()
     this.announce()
+  }
+  /** 换了别的页来写,这块画布留着只为撤销。 */
+  sleep(): void {
+    this.stop()
+    clearTimeout(this.inkTimer)
+    this.wroteOn = null
+    this.touches.clear()
+    this.pens.clear()
+    this.finger = this.outside = this.heading = this.asked = null
+    this.placed = this.moved = this.extra = false
+    this.shift = { x: 0, y: 0 }
+    this.paint()
   }
   /** 宿主加好了那一页:它已经是页带里真的一页。 */
   grown(): void {
@@ -411,16 +486,18 @@ export class StripScroller {
     const [px, py] = [(x - st.offsetLeft) / c.zoom - c.scrollX, (y - st.offsetTop) / c.zoom - c.scrollY]
     return this.port.pages(false).find((p) => px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h)?.index ?? null
   }
-  private canvas(): Element | null { return this.port.host.querySelector('canvas.interactive') }
+  private canvas(): Element | null {
+    return [...this.port.host.querySelectorAll('canvas.excalidraw__canvas.interactive')].find((el) => !el.closest('.amx-strip-ink, .amx-zw')) ?? null
+  }
   /** 画布、遮罩,或者画布挪开以后露出来的底。工具条和各种浮层不算。 */
   private onBoard(el: Element): boolean {
     return el === this.port.host || el instanceof HTMLCanvasElement || el.classList.contains('amx-matte') || el.classList.contains('excalidraw') || el.classList.contains('excalidraw-container')
   }
-  private give(type: 'pointerdown' | 'pointerup', e: PointerEvent, x = e.clientX, y = e.clientY): void {
+  private give(type: 'pointerdown' | 'pointerup', e: PointerEvent, to = this.canvas()): void {
     const { pointerId, pointerType, isPrimary, pressure, button, buttons, width, height } = e
-    const init = { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary, pressure, button, buttons, width, height, clientX: x, clientY: y, screenX: e.screenX, screenY: e.screenY }
+    const init = { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary, pressure, button, buttons, width, height, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY }
     this.replaying = true
-    try { this.canvas()?.dispatchEvent(new PointerEvent(type, init)) } finally { this.replaying = false }
+    try { to?.dispatchEvent(new PointerEvent(type, init)) } finally { this.replaying = false }
   }
   /** 引擎看见之前的按下。true = 页带收了,谁也不许再给。 */
   press(e: PointerEvent): boolean {
@@ -430,21 +507,12 @@ export class StripScroller {
       if (e.isPrimary) this.touches.clear() // 主触点按下 = 屏幕上没有别的手指
       this.touches.add(e.pointerId)
     }
+    const main = this.canvas()
+    if (touch && !e.isPrimary && this.pens.size === 0) return this.pinch(e, main)
     if (this.working()) return false // 笔还没抬:手掌怎么办由引擎的补丁管
+    if (e.pointerType === 'pen') this.pens = new Set([e.pointerId]) // 只有一支笔;上一次的抬起可能没到
     this.stop()
     this.heading = null
-    if (touch && !e.isPrimary) {
-      // 第二根手指:捏合归引擎。先前那根它没见过,从现在的位置补给它
-      const first = this.finger
-      this.finger = null
-      this.setPull(0)
-      this.commit()
-      if (first) {
-        this.replaying = true
-        try { forwardTouch({ ...pick(first.down), clientX: first.x, clientY: first.y } as PointerEvent, this.canvas()) } finally { this.replaying = false }
-      }
-      return false
-    }
     const st = this.port.api.getAppState()
     this.typing()?.blur()
     const grabs = touch ? fingerPans(st) : e.button === 0 && (st.activeTool.type === 'hand' || !!st.viewModeEnabled || this.space)
@@ -455,17 +523,43 @@ export class StripScroller {
     this.commit()
     if (e.button !== 0) return false // 中键、右键:引擎和 rightPan 自己挪视口,挪完由 hold 接着管
     const page = this.pageAt(e.clientX, e.clientY)
-    if (page !== this.port.current()) {
-      this.outside = { id: e.pointerId, x: e.clientX, y: e.clientY, page }
+    const ink = page !== null && page !== this.port.current() && this.port.writes() ? this.port.ink()?.canvas() : null
+    if (ink) {
+      if (e.target === ink) return false
+      this.give('pointerdown', e, ink) // 收笔画布刚才挪开着
       return true
     }
-    if (e.target instanceof HTMLCanvasElement) return false
+    if (page !== this.port.current()) {
+      this.outside = { id: e.pointerId, x: e.clientX, y: e.clientY, page, last: e }
+      return true
+    }
+    if (e.target === main) return false
     this.give('pointerdown', e) // 画布刚才挪开着,笔按在它露出来的底上
     return true
   }
+  /** 第二根手指:捏合归引擎。先前那根它可能没见过(页带收着、按在别的页上,或者写在图片页上),从现在的位置补给它;两根都给主画布。 */
+  private pinch(e: PointerEvent, main: Element | null): boolean {
+    this.stop()
+    const outside = this.outside?.last.pointerType === 'touch' ? this.outside.last : null
+    this.heading = this.outside = null
+    this.setPull(0)
+    this.replaying = true
+    try {
+      const wrote = this.port.ink()?.giveUp() ?? outside
+      const first = this.finger ? { ...pick(this.finger.down), clientX: this.finger.x, clientY: this.finger.y } : wrote && { ...pick(wrote), clientX: wrote.clientX, clientY: wrote.clientY }
+      this.finger = null
+      this.commit()
+      if (first) forwardTouch(first as PointerEvent, main)
+      if (e.target === main) return false
+      forwardTouch(e, main)
+      return true
+    } finally { this.replaying = false }
+  }
   private move(e: PointerEvent): void {
     if (this.replaying) return
+    if (e.pointerType === 'pen' && !e.buttons) this.pens.delete(e.pointerId) // 悬着 = 早抬起来了,那一下没收到
     if (this.outside?.id === e.pointerId) {
+      this.outside.last = e
       if (Math.hypot(e.clientX - this.outside.x, e.clientY - this.outside.y) > SLOP * 2) this.outside.page = null
       return
     }
@@ -494,6 +588,8 @@ export class StripScroller {
     if (this.replaying) return
     const cancelled = e.type === 'pointercancel'
     this.touches.delete(e.pointerId)
+    this.pens.delete(e.pointerId)
+    if (this.port.writes() && !this.finger) this.penUpAt = performance.now()
     const out = this.outside
     if (out?.id === e.pointerId) {
       this.outside = null
@@ -536,7 +632,7 @@ export class StripScroller {
   }
   /** 只认 Page Up / Page Down;左右方向键在这里不翻页。 */
   private key(e: KeyboardEvent): void {
-    if (e.key === ' ') this.space = true
+    if (e.key === ' ' && !this.port.isTyping(e.target as Element)) this.space = true
     const to = e.key === 'PageDown' ? 1 : e.key === 'PageUp' ? -1 : 0
     const board = this.port.host.querySelector('.excalidraw')
     if (!to || !board?.contains(e.target as Node) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || this.port.isTyping(e.target as Element)) return

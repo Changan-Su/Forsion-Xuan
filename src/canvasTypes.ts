@@ -62,13 +62,19 @@ export interface BookFace {
   settings: BoardSettings
   /** URL of the page's picture without its ruled lines (pages.image); absent = the paper alone. */
   image?: string
+  /** The picture is older than what is written on the page. Missing = up to date. */
+  stale?: boolean
 }
 
 /** Where the arriving page is on screen: hand it to the next canvas as initialViewport. */
 export interface BookView { x: number; y: number; z: number; fit: 1 }
 
-/** All pages of a notebook in one vertical strip: the current page is a canvas, the others are pictures. */
+/** All pages of a notebook in one vertical strip: the current page is a canvas, the others are pictures. Make a new object
+ *  whenever anything it answers has changed; what the pages look like is read again only then. */
 export interface BookStrip {
+  /** One id per page, in order. A page keeps its id while pages are added, removed or moved around it; that is how ink that
+   *  has not been stored yet stays with its page. Numbers in the calls below are positions in the latest list. */
+  ids: readonly string[]
   /** Paper and picture of page i, the mounted page included (its picture shows where its canvas has not drawn yet).
    *  null = not loaded yet: drawn as blank paper of this page's size. */
   page(i: number): BookFace | null
@@ -80,6 +86,10 @@ export interface BookStrip {
    *  has not called onReady yet. i = this canvas's own index: drop the page on its way. false or a throw: this canvas stays
    *  in charge and asks again at the next stop. */
   onGo(i: number, view: BookView): boolean | void | Promise<boolean | void>
+  /** Strokes written on page i while it had no canvas, in that page's coordinates, that no canvas came to take. Store them
+   *  after what the page already holds. The same element may be offered twice: an id the page already has changes nothing.
+   *  Resolves true once they are safe; false or a throw keeps them here and they are offered again. */
+  onInk(i: number, elements: readonly unknown[]): Promise<boolean>
 }
 
 export interface BookProps {
@@ -103,6 +113,12 @@ export interface BookProps {
   onReady?: () => void
   /** Pages scroll up and down instead of turning: prev, next and onTurn are not used. May come and go while mounted. */
   strip?: BookStrip
+  /** Kept mounted only for its undo history while another page is in charge. The host hides it (visibility, not display: it
+   *  keeps its size) and lets it take no input. It draws no pages and reports no view; edits from elsewhere still arrive. */
+  asleep?: boolean
+  /** Waking up: with `asleep` gone, go to this view, take the strokes that are waiting, then call onReady, as a canvas mounted
+   *  with it as initialViewport would. null = the page's own resting place. */
+  view?: BookView | null
 }
 
 /** 画布交给宿主外壳的句柄(registerShell 的参数)。 */

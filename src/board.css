@@ -41,6 +41,10 @@
 /* 画布挪开以后手指按得到它露出来的底:那里也不许浏览器自己滚。
    clip 不是 hidden:图片页伸到画布外面,hidden 的容器在点按钮、给焦点时会被浏览器滚走。 */
 .amx-boardhost[data-strip], .amx-boardhost[data-strip] .excalidraw, .amx-boardhost[data-strip] .excalidraw-container { touch-action: none; overflow: clip; }
+/* 收笔画布:盖在图片页上,裁剪路径由 StripInk 写。只有拿着笔时才收事件。 */
+.amx-strip-ink { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.amx-strip-ink[data-on] { pointer-events: auto; }
+.amx-strip-ink:not([data-on]) * { pointer-events: none !important; }
 /* 上下滚动:当前页自己的图垫在画布下面,往回滚时画布还没画到的那一截由它顶上。 */
 .amx-strip-face[data-strip-current] { z-index: 0; box-shadow: none; }
 .amx-face img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }

@@ -83,6 +83,12 @@ export function captureFileTools(st: AppState, pen: PenState, group: GroupState)
   return snapshot
 }
 
+/** 换画布时手里拿着的:文件存的那些,加上只属于这一次的笔模式和笔芯。同一个 app 里直接递,不过文件那道校验。 */
+const HELD = [...propertyKeys, 'currentStrokeOptions', 'colorPalette', 'preferredSelectionTool', 'penMode', 'penDetected'] as const
+export function heldTools(st: AppState): Partial<AppState> {
+  return Object.fromEntries(HELD.map((key) => [key, st[key]]))
+}
+
 export function changedFileTools(previous: Record<string, unknown>, next: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(next).filter(([key, value]) => {
     const old = previous[key]

@@ -167,7 +167,9 @@ test('strip: sideways a page that fits is centred, a wider one reaches both edge
   for (const from of [-1e6, 0, 1e6]) near(x(from, 1), (1280 - pages[0].w) / 2)
   near(x(1e6, 3) * 3, room.left)
   near((x(-1e6, 3) + pages[0].w) * 3, 1280 - room.right)
-  assert.notEqual(x(1e6, 3, 1), x(1e6, 3, 0), 'at rest the narrower page has its own edges')
+  // At rest the narrower page has its own edges
+  near((x(1e6, 3, 1) + pages[1].x) * 3, room.left)
+  near((x(-1e6, 3, 1) + pages[1].x + pages[1].w) * 3, 1280 - room.right)
 })
 
 test('strip: zooming out stops at the limit and keeps the middle of the screen', () => {
