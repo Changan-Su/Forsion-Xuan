@@ -98,7 +98,7 @@ async function checkAgentView(page, empty) {
   }
   const start = async () => {
     await page.mountCanvas(empty, { viewport })
-    await toolbar.locator('.amx-toolbar').waitFor({ state: 'visible', timeout: 5000 })
+    await toolbar.locator('.amx-toolbar:not(.amx-toolbar-measure)').waitFor({ state: 'visible', timeout: 5000 })
     assert.deepEqual(await page.canvasCamera(), viewport, 'agent view: blank canvas at the origin')
     const first = await apply(row)
     assertFits(first, 3)
@@ -141,7 +141,7 @@ async function checkAgentView(page, empty) {
   const sheets = await edit(sheet, { ...rect('b', 120), y: 1900 })
   const three = await edit(sheets, { ...rect('c', 120), y: 3000 })
   await page.mountCanvas(empty, { viewport, paper: 'A4' })
-  await toolbar.locator('.amx-toolbar').waitFor({ state: 'visible', timeout: 5000 })
+  await toolbar.locator('.amx-toolbar:not(.amx-toolbar-measure)').waitFor({ state: 'visible', timeout: 5000 })
   const initial = await page.canvasCamera()
   const onePage = await apply(sheet)
   const twoPages = await apply(sheets)

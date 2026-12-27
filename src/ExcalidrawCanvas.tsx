@@ -1565,7 +1565,7 @@ export default function ExcalidrawCanvas({
         )}
       {/* 自建工具胶囊。塞进引擎那张已经定好位的 Island(`.App-toolbar`)里,它自己的按钮用 CSS 藏掉 ——
           定位/圆角/投影/HintViewer 全部白捡。引擎的工具栏为什么不能直接改:见 BoardToolbar.tsx。 */}
-      {toolbarAnchor && !embed && !phoneUi && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} trailing={zoomButton && <><span className="amx-toolbar-sep" aria-hidden />{zoomButton}</>} />, toolbarAnchor)}
+      {toolbarAnchor && !embed && !phoneUi && createPortal(<BoardToolbar api={api} ui={ui} refs={toolRefs} hostRef={hostRef} measureTrailing={!!zoomButton} trailing={zoomButton && <><span className="amx-toolbar-sep" aria-hidden />{zoomButton}</>} />, toolbarAnchor)}
       {/* 手机档:底部 8 格工具岛(方案手机 B) */}
       {toolbarAnchor && phoneUi &&
         createPortal(<PhoneToolbar api={api} ui={ui} refs={toolRefs} open={phoneMore} onToggle={setPhoneMore} onPen={togglePen} extra={zoomButton} />, toolbarAnchor)}

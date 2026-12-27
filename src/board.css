@@ -118,7 +118,7 @@
 .amx-boardhost .excalidraw .amx-tool {
   position: relative; z-index: 1; display: flex; align-items: center; justify-content: center;
   width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-md, 12px);
-  background: transparent; color: var(--color-on-surface, inherit); cursor: pointer;
+  flex: 0 0 auto; background: transparent; color: var(--color-on-surface, inherit); cursor: pointer;
   touch-action: none; /* 指针拖拽排序:不让浏览器把移动当成滚动手势抢走 */
   -webkit-user-select: none; user-select: none;
 }
@@ -144,6 +144,24 @@
 .amx-boardhost .excalidraw .amx-tool[data-drag] { opacity: 0.55; }
 .amx-boardhost .excalidraw .amx-toolbar[data-dragging] .amx-tool { transition: none; }
 /* 数字角标 12-11 去掉了(方案 A):键位写进悬停提示「矩形 R · 2」,见 BoardToolbar。 */
+
+/* 窄档仍保留固定 36px 按钮。段界隐藏后，当前工具、四颗常用工具、放大书写和「更多工具」可以在最窄的宿主内同时出现；
+   宽档不带这个标记，因此原来的分段和间距不变。 */
+.amx-boardhost[data-toolbar-narrow] .excalidraw .amx-toolbar:not(.amx-toolbar-measure) > .amx-toolbar-seg > .amx-toolbar-sep { display: none; }
+.amx-boardhost .excalidraw .amx-toolbar-measure {
+  position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none;
+  width: max-content; height: 36px; overflow: visible;
+}
+.amx-boardhost .excalidraw .amx-toolbar-measure .amx-tool { flex: none; }
+.amx-boardhost .excalidraw .amx-board-more {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 2;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px;
+  max-width: calc(100% - 8px); padding: 4px; box-sizing: border-box;
+  border-radius: var(--radius-lg, 16px); background: var(--island-bg-color); box-shadow: var(--shadow-island);
+  transform-origin: top right; animation: amx-phone-pop 180ms var(--ease-surface, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.amx-boardhost .excalidraw .amx-board-more .amx-tool[data-on] { background: var(--color-primary-light); }
+@media (prefers-reduced-motion: reduce) { .amx-boardhost .excalidraw .amx-board-more { animation: none; } }
 
 /* ── 禅模式(Option+Z)────────────────────────────────────────────────────────
    ① 引擎在禅模式下只藏自己工具栏的键位角标,而这张岛里装的是我们的胶囊 → 整座岛退到上边外、一起淡出
