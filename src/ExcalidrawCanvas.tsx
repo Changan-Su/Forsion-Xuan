@@ -739,6 +739,7 @@ export default function ExcalidrawCanvas({
   const sidePress = useRef<BookHandle['press'] | null>(null)
   const stripPress = useRef<StripHandle['press'] | null>(null)
   const stripPlace = useRef<StripHandle | null>(null)
+  const stripStart = useRef<() => void>(() => {})
   /** 放大书写在页上的那个框,跟着画面走。 */
   const zoomPlace = useRef<((st: Pick<AppState, 'scrollX' | 'scrollY' | 'zoom'>) => void) | null>(null)
   const layout = useCallback(
@@ -1060,6 +1061,7 @@ export default function ExcalidrawCanvas({
   sidePress.current = paged && !vertical ? side.handle.press : null
   stripPress.current = vertical ? strip.handle.press : null
   stripPlace.current = vertical ? strip.handle : null
+  stripStart.current = strip.handle.start
   const clampRef = useRef(clampView)
   clampRef.current = clampView
   useEffect(() => {
@@ -1148,6 +1150,7 @@ export default function ExcalidrawCanvas({
       if (strip.stale(carry.from) && performance.now() - began < STALE_MS) return again()
       const to = carry.view()
       if (!pick() && !strokes.length && drawn && drawn.x === to.x && drawn.y === to.y && drawn.z === to.z) {
+        measurePads() // 刚挂上时量的不能信:手机的顶栏会先冒出来一下再收掉
         strip.start()
         return bookRef.current?.onReady?.()
       }
@@ -1156,7 +1159,7 @@ export default function ExcalidrawCanvas({
       requestAnimationFrame(() => requestAnimationFrame(step))
     }
     requestAnimationFrame(step)
-  }, [])
+  }, [measurePads])
   // 睡着的画布(只为撤销历史留着):醒来和新挂上的走同一条路
   const slept = useRef(false)
   const asleep = !!book?.asleep
@@ -1208,7 +1211,7 @@ export default function ExcalidrawCanvas({
       if (carry) takeStrip(a, carry, toolCarry.get(initialViewport as BookView))
       else if (paged) requestAnimationFrame(() => requestAnimationFrame(() => {
         if (!alive.current) return
-        stripPlace.current?.start()
+        stripStart.current() // 左右翻的也要记下:半路可能切成上下滚动
         bookRef.current?.onReady?.()
       }))
       if (preview || embed) {

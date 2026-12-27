@@ -147,6 +147,8 @@ function strip(name, kind, run) {
         for (const p of points.slice(1)) { await send('mouseMoved', p, 1); await page.waitForTimeout(wait) }
         return () => send('mouseReleased', points.at(-1), 0)
       },
+      /** What stands on the canvas at the bottom, and where. */
+      covers: () => page.evaluate(() => [...document.querySelectorAll('.layer')].at(-1).querySelectorAll('.App-bottom-bar .App-toolbar, .layer-ui__wrapper__footer-left, .amx-pagepill, .App-menu_top > *').values().map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.top), Math.round(r.bottom)].join(' ') }).toArray()),
       /** Phones have no keys. */
       undo: async () => {
         if (kind === 'phone') await page.evaluate(() => [...document.querySelectorAll('.layer')].findLast((l) => l.style.opacity === '1').querySelector('[data-testid="button-undo"]').click())
@@ -165,6 +167,7 @@ const steady = (frames, tol = 1.6) => frames.filter((f) => f.off > tol)
 /** While the strip moves the engine draws nothing; at rest it catches up once, and no frame shows the page and its ink apart. */
 async function camera(t) {
   await t.open(3)
+  await t.rest() // on a busy machine the first report comes late
   await t.clear()
   const before = await t.now()
   // Never far enough for the next page to take over; two of them fit a phone's screen
@@ -536,9 +539,10 @@ async function renumber(t) {
   const c = await onIds()
   const s = await t.now()
   check(t.name('a page removed takes its ink with it'), !c.p0 && !c.p2 && s.count === 2 && s.layers === 1, JSON.stringify([c, s.count, s.layers]))
-  await (await t.pen(flat(...spotOn(await t.now(), s.own, s.own ? LOWER : UPPER))))()
+  const z = await t.now()
+  await (await t.pen(flat(...spotOn(z, z.own, z.own ? LOWER : UPPER))))()
   await page.waitForTimeout(900)
-  check(t.name('and writing goes on'), Object.values(await onIds()).reduce((x, y) => x + y) === 1, JSON.stringify(await onIds()))
+  check(t.name('and writing goes on'), Object.values(await onIds()).reduce((x, y) => x + y) === 1, JSON.stringify([await onIds(), z.own, z.pages]))
 }
 
 /** The notebook goes away with a stroke still being written, or with ink no canvas has fetched. */
@@ -697,7 +701,7 @@ async function mixed(t) {
     await t.rest()
     const s = await t.now()
     const [own, was] = [s.pages[s.own], held.pages[s.own]]
-    check(t.name(`page ${i + 1} stays put when its canvas takes over`), Math.abs(own.y - was.y) < 1.6 && Math.abs(own.x - was.x) < 1.6 && Math.abs(own.w - was.w) < 1.6, JSON.stringify([s.own, own, was]))
+    check(t.name(`page ${i + 1} stays put when its canvas takes over`), Math.abs(own.y - was.y) < 1.6 && Math.abs(own.x - was.x) < 1.6 && Math.abs(own.w - was.w) < 1.6, JSON.stringify([s.own, own, was, held.own, t.covers && await t.covers()]))
     const zoom = own.w / [794, 794, 794, 665][s.own]
     for (const [n, r] of Object.entries(s.pages)) {
       const next = s.pages[Number(n) + 1]

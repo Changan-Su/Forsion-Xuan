@@ -517,6 +517,7 @@ function padTools(t) {
     await button.click()
     await page.locator('.amx-zw .amx-grid').waitFor()
     await page.waitForTimeout(350)
+    for (let last = '', now; last !== (now = JSON.stringify(await patch())); last = now) await page.waitForTimeout(150) // a busy machine is still sliding the page into view
   }
   /** Where the patch is on the page, in page units. */
   const patch = () => page.evaluate(() => {

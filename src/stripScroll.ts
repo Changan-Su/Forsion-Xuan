@@ -238,9 +238,11 @@ export class StripScroller {
     if (this.committing) return view
     const known = this.engineAt
     this.engineAt = view
+    // 还没换上来:摆在哪由来接手的那一步定
+    if (!this.placed) return view
     const same = known && known.zoom === view.zoom && far(known, view) < 0.01
     if (this.shift.x || this.shift.y || this.finger || this.frame) return view
-    if (!same && this.placed) {
+    if (!same) {
       this.moved = true
       this.arm()
     }

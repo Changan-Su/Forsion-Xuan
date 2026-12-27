@@ -11,7 +11,9 @@ export async function open() {
     pluginBoardToSvg: surface.pluginBoardToSvg,
     /** Tangu whiteboard tools (board_edit / board_look); the host feature-detects `agent?.version === 1`. */
     agent: createAgentCore(),
-    /** Notebook pages: Canvas takes `book`, and `image` pictures one page. The host feature-detects `pages?.version === 1`. */
-    pages: { version: 1 as const, image: image.pageImage },
+    /** Notebook pages: Canvas takes `book`, and `image` pictures one page. The host feature-detects `pages?.version === 1`,
+     *  and `pages?.vertical === 1` before it passes `book.strip`: scrolling up and down, writing on a page that has no canvas
+     *  yet, and canvases that sleep. */
+    pages: { version: 1 as const, vertical: 1 as const, image: image.pageImage },
   }
 }
