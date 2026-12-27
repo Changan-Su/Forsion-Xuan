@@ -45,6 +45,7 @@
 .amx-strip-ink { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .amx-strip-ink[data-on] { pointer-events: auto; }
 .amx-strip-ink:not([data-on]) * { pointer-events: none !important; }
+.amx-strip-ink .excalidraw { background: transparent !important; } /* 宿主给引擎容器上了纸色,不盖掉的话整页图都被它挡住 */
 /* 上下滚动:当前页自己的图垫在画布下面,往回滚时画布还没画到的那一截由它顶上。 */
 .amx-strip-face[data-strip-current] { z-index: 0; box-shadow: none; }
 .amx-face img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
