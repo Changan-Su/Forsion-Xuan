@@ -567,11 +567,12 @@ async function zoom(t) {
   await write(0.6, 0.9)
   await page.waitForTimeout(900)
   const moved = await patch()
-  check(t.name('writing at the right moves half a patch on'), Math.abs(moved.x - at.x - at.w / 2) < 2 && Math.abs(moved.y - at.y) < 1, JSON.stringify(moved))
+  // The page sits on whole screen pixels, and one of those is up to 2 page units here
+  check(t.name('writing at the right moves half a patch on'), Math.abs(moved.x - at.x - at.w / 2) < 2 && Math.abs(moved.y - at.y) < 2, JSON.stringify(moved))
   await page.locator('[data-zoom=line]').click()
   await page.waitForTimeout(400)
   const line = await patch()
-  check(t.name('New line goes one ruled line down, back to the start'), Math.abs(line.x - at.x) < 1 && Math.abs(line.y - at.y - 32) < 1, JSON.stringify(line))
+  check(t.name('New line goes one ruled line down, back to the start'), Math.abs(line.x - at.x) < 1 && Math.abs(line.y - at.y - 32) < 2, JSON.stringify(line))
 
   // Undo belongs to the page
   const before = (await fresh(0)).length
