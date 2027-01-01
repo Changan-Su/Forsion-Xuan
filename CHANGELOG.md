@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Moving the board keeps what is already painted and draws only the strip that comes into view, and the eraser repaints only the strokes it marks. Both used to repaint the whole board on every frame. Paper boards and endless boards glide on after a swipe.
+- A pan or a tap no longer hands the scene to the host. `onSceneChange` is called when elements, background or files change, and once more after the board has been still.
+- Stylus buttons on Android: the side button is the eraser (press to switch, press again to go back, hold to use it for a moment) and a second button undoes. Both can be changed under Settings or, once a button has been pressed, in the board menu. A host passes presses on with a `forsion:penbutton` event; without one the pen's own pointer events are used.
+- Grid density can be set from the board menu and the phone's canvas sheet, for endless boards, paper and notebook pages.
+- 移动画布时保留已经画好的部分，只补画新露出来的那一条；橡皮只重画它标记的笔画。以前两者每一帧都重画整块白板。纸张白板和无限白板松手后会继续滑一段。
+- 平移和轻点不再把场景交给宿主。`onSceneChange` 只在元素、背景或图片有变化时调用，白板静下来后再补一次。
+- 安卓手写笔的键可以映射：侧键默认是橡皮（按一下切换，再按一下切回，按住时临时使用），第二个键默认是撤销。在设置里改；按过一次侧键以后，白板菜单里也能改。宿主用 `forsion:penbutton` 事件把按下和松开交进来，没有宿主时读笔自己的指针事件。
+- 白板菜单和手机的「画布与纸张」里可以调网格密度，无限画布、纸张和笔记本页都能用。
+
 ## 0.2.9
 
 - Notebook pages can scroll up and down as one strip instead of turning sideways. The page in charge is a canvas, the others are their pictures; the pen writes on any page on screen, a stroke belongs to the page it was started on, and each page keeps its own undo history. Pull past the last page to add one.

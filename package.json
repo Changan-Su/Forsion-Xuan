@@ -46,7 +46,9 @@
     "smoke:phone-pen": "node build/phone-pen-smoke.cjs",
     "smoke:paper": "node build/paper-smoke.cjs",
     "smoke:book": "node build/book-smoke.cjs",
-    "smoke:strip": "node build/strip-smoke.cjs"
+    "smoke:strip": "node build/strip-smoke.cjs",
+    "smoke:pen-button": "node build/pen-button-smoke.cjs",
+    "smoke:scroll-paint": "node build/scroll-paint-smoke.cjs"
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "npm:@zsviczian/excalidraw@0.18.122",
