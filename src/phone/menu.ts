@@ -2,7 +2,7 @@
  *  今天手机汉堡菜单里的每一项在这里都有去处(PR 里逐条列):
  *   - 导出图片 / 查找 → 同名行(引擎的导出对话框、查找侧栏);复制为 PNG、素材库是新加的行(素材库开画布自己那份侧栏);
  *   - 网格 / 吸附 / 查看模式 → 三个开关行(带勾);
- *   - 画布背景、纸张 / 方向 / 排布 → 「画布与纸张…」一行,开画布里的底部抽屉(原生半屏只能画图标、文字和勾,画不了色板和选项片);
+ *   - 画布背景、纸张 / 方向 / 排布 → 「画布与纸张」一行(无限画布没有纸张,叫「画布背景」),开画布里的底部抽屉(原生半屏只能画图标、文字和勾,画不了色板和选项片);
  *   - 主题切换 → 去掉:外壳下主题由 App 统一下发(同桌面外壳);快捷键表手机本来就没有;
  *     属性面板密度、工具栏恢复默认顺序 → 手机不用(手机档的面板和工具岛都不看它们),在桌面插件设置 / 桌面菜单里照旧。
  *  纯函数:只排行,动作由画布传进来(test/ 里直接打包来测)。 */
@@ -20,6 +20,8 @@ export const MENU_LABELS: Record<MenuId, string> = {
   view: 'boardview.view',
   canvas: 'phoneboard.canvas',
 }
+/** 无限画布的抽屉里没有纸张,那一行和抽屉只叫「画布背景」。 */
+export const canvasLabel = (paper: boolean): string => (paper ? MENU_LABELS.canvas : 'phoneboard.background')
 
 /** 每行在哪一节:动作一节、开关一节、画布设置一节。 */
 const SECTION: Record<MenuId, number> = { export: 0, 'copy-png': 0, find: 0, library: 0, grid: 1, snap: 1, view: 1, canvas: 2 }
@@ -29,6 +31,8 @@ export interface MenuState {
   grid: boolean
   snap: boolean
   view: boolean
+  /** 这块白板有纸张 */
+  paper: boolean
   /** 引擎打了外壳补丁(复制为 PNG / 查找要按名字跑引擎动作) */
   engine: boolean
 }
@@ -40,9 +44,11 @@ export function phoneMenuItems(
   run: (id: MenuId) => void,
 ): BoardMenuItem[] {
   const on: Partial<Record<MenuId, boolean>> = { grid: st.grid, snap: st.snap, view: st.view }
-  return ORDER.filter((id) => st.engine || (id !== 'copy-png' && id !== 'find')).map((id) => ({
+  // 查看模式下抽屉里不出画布背景,无限画布又没有纸张:抽屉是空的,那一行不列
+  const shown = (id: MenuId): boolean => id === 'canvas' ? st.paper || !st.view : st.engine || (id !== 'copy-png' && id !== 'find')
+  return ORDER.filter(shown).map((id) => ({
     id,
-    label: t(MENU_LABELS[id]),
+    label: t(id === 'canvas' ? canvasLabel(st.paper) : MENU_LABELS[id]),
     ...(icons[id] ? { icon: icons[id] } : {}),
     ...(id in on ? { on: !!on[id] } : {}),
     section: SECTION[id],
