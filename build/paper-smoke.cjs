@@ -433,11 +433,35 @@ async function narrowToolbar(t) {
   check(t.name('narrow to wide updates the paper toolbar without remounting the canvas'), await page.evaluate(() => !document.querySelector('.amx-boardhost').hasAttribute('data-toolbar-narrow') && window.__paperCanvas === (document.querySelector('.excalidraw canvas.interactive') || document.querySelector('.excalidraw canvas'))))
 }
 
+/** An infinite canvas offers no paper: pages are what a notebook is for. A board that has paper keeps its section. */
+async function paperSection(t) {
+  const { page, h } = t
+  const heads = () => page.locator('.amx-bs-h').allTextContents()
+  const chip = (name) => page.locator('.amx-bs-chip').filter({ hasText: new RegExp(`^${name}$`) })
+  await h.mountCanvas(scene([box('a', 40, 60)]), { settings: { paper: null } })
+  await page.locator('.main-menu-trigger').click()
+  await page.locator('.main-menu, .dropdown-menu').first().waitFor()
+  check(t.name('an infinite canvas offers no paper'), !(await heads()).includes('Paper') && !(await chip('A4').count()), (await heads()).join())
+  await t.open([box('a', 40, 60)], {})
+  await openPaperPanel(t)
+  await chip('Infinite').click()
+  check(t.name('taking the paper away can be undone while the menu is open'), (await heads()).includes('Paper') && await chip('A4').count() === 1)
+  await chip('A4').click()
+  await page.locator('.amx-grid').first().waitFor()
+  await chip('Infinite').click()
+  await page.keyboard.press('Escape')
+  await page.locator('.amx-bs').waitFor({ state: 'detached' })
+  await page.locator('.main-menu-trigger').click()
+  await page.locator('.main-menu, .dropdown-menu').first().waitFor()
+  check(t.name('the next time the menu opens the paper is gone'), !(await chip('A4').count()))
+}
+
 async function main() {
   const jobs = [
     device('phone', { phone: true }, { width: 390, height: 844 }, async (t) => { await common(t, { atPageWidth: true }); await touchOnly(t) }),
     device('tablet', { touch: { width: 820, height: 1180 } }, { width: 820, height: 1180 }, async (t) => { await common(t, { atPageWidth: true }); await touchOnly(t) }),
     device('narrow toolbar', {}, { width: 480, height: 820 }, narrowToolbar),
+    device('paper section', {}, { width: 1280, height: 820 }, paperSection),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => {
       await common(t, {})
       const { page } = t

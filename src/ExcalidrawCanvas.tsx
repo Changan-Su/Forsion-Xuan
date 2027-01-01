@@ -33,7 +33,7 @@ import PhoneToolbar from './phone/PhoneToolbar'
 import PhoneDrawer from './phone/PhoneDrawer'
 import PenBox from './phone/PenBox'
 import Sheet from './phone/Sheet'
-import { phoneMenuItems, shellKindOf, type MenuId } from './phone/menu'
+import { canvasLabel, phoneMenuItems, shellKindOf, type MenuId } from './phone/menu'
 import { penPrefOf, penSeed, readPenPref, writePenPref, type PenPref } from './phone/penMemory'
 import type { BoardMenuItem } from './canvasTypes'
 import './shell/shell.css'
@@ -119,6 +119,7 @@ registerMessages({
   'phoneboard.find': { zh: '查找', en: 'Find' },
   'phoneboard.library': { zh: '素材库', en: 'Library' },
   'phoneboard.canvas': { zh: '画布与纸张', en: 'Canvas and paper' },
+  'phoneboard.background': { zh: '画布背景', en: 'Canvas background' },
 })
 
 const MENU_ICONS: Partial<Record<MenuId, BoardMenuItem['icon']>> = {
@@ -544,7 +545,7 @@ export default function ExcalidrawCanvas({
     if (!api || shellKind !== 'page') return []
     const st = api.getAppState()
     const engine = shellEngine(api)
-    return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, engine: !!engine }, t, MENU_ICONS, (id) => {
+    return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, paper: !!settings.paper, engine: !!engine }, t, MENU_ICONS, (id) => {
       if (!alive.current || !pageShell.current) return
       if (id === 'export') api.updateScene({ appState: { openDialog: { name: 'imageExport' } } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
       else if (id === 'copy-png') engine?.run('copyAsPng')
@@ -1632,17 +1633,14 @@ export default function ExcalidrawCanvas({
             </MainMenu.Item>
           )}
           <MainMenu.DefaultItems.ChangeCanvasBackground />
-          <MainMenu.Separator />
-          <MainMenu.ItemCustom>
-              {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
-              <BoardPanel settings={settings} book={paged} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
-          </MainMenu.ItemCustom>
+          {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
+          <BoardPanel inMenu settings={settings} book={paged} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
         </MainMenu>
         {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
             (同汉堡菜单里那一项,能输色值、开调色板;查看模式下它自己不出)。「跟纸面」一项在它前面,查看模式下同样不给改。 */}
         {shellKind === 'page' && root &&
           createPortal(
-            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t('phoneboard.canvas')} testId="board-phone-canvas">
+            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t(canvasLabel(!!settings.paper))} testId="board-phone-canvas">
               {!ui.view && (
                 <div className="amx-drawer-row">
                   <button type="button" className="amx-drawer-chip" data-on={paperBg || undefined} aria-pressed={paperBg} data-board-paperbg
@@ -1818,6 +1816,7 @@ function BoardPanel({
   showUiMode,
   showReset = true,
   book = false,
+  inMenu = false,
 }: {
   settings: BoardSettings
   /** 笔记本里的一页:不出「无限」和页面排布,多一排纸样。 */
@@ -1828,12 +1827,19 @@ function BoardPanel({
   showUiMode: boolean
   /** 工具栏「恢复默认顺序」:手机的工具岛不看全局顺序,「画布与纸张」抽屉里不出 */
   showReset?: boolean
-}): React.JSX.Element {
+  /** 主菜单里的那一份:自带上面的分隔线,没有内容时连分隔线一起不出 */
+  inMenu?: boolean
+}): React.JSX.Element | null {
   const { t } = useI18n()
   const patch = onSettings
-  return (
+  const customOrder = !isDefaultLayout(useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout))
+  // 无限画布不出纸张:要一页一页就新建笔记本。打开面板时有纸张的,改成「无限」后这一段留到面板关上,点错了还能改回来。
+  const [opened] = useState(!!settings.paper)
+  const paper = book || opened || !!settings.paper
+  if (!paper && !showUiMode && !(showReset && customOrder)) return null
+  const body = (
     <div className="amx-bs">
-      <div className="amx-bs-h">{t('excalicanvas.paper')}</div>
+      {paper && <><div className="amx-bs-h">{t('excalicanvas.paper')}</div>
       <div className="amx-bs-row">
         {!book && (
           <button className="amx-bs-chip" data-on={!settings.paper || undefined} onClick={() => patch({ paper: null })}>
@@ -1845,7 +1851,7 @@ function BoardPanel({
             {p}
           </button>
         ))}
-      </div>
+      </div></>}
       {settings.paper && (
         <>
           <div className="amx-bs-row">
@@ -1895,6 +1901,7 @@ function BoardPanel({
       {showReset && <ToolbarResetRow />}
     </div>
   )
+  return inMenu ? <><MainMenu.Separator /><MainMenu.ItemCustom>{body}</MainMenu.ItemCustom></> : body
 }
 
 /** 工具栏顺序是拖出来的,总得有条路回去。默认顺序时不显示 —— 没得可恢复就别占一行。 */

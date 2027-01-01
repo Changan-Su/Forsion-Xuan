@@ -33,7 +33,7 @@ test('the shell kind: page only on phones, head only off phones, none without a 
 test('the page menu lists what the phone hamburger had, with live toggles', () => {
   const { phoneMenuItems } = load('src/phone/menu.ts')
   const ran = []
-  const rows = phoneMenuItems({ grid: true, snap: false, view: true, engine: true }, k => `t:${k}`, { grid: 'GridIcon' }, id => ran.push(id))
+  const rows = phoneMenuItems({ grid: true, snap: false, view: true, paper: true, engine: true }, k => `t:${k}`, { grid: 'GridIcon' }, id => ran.push(id))
   assert.deepEqual(plain(rows.map(r => r.id)), ['export', 'copy-png', 'find', 'library', 'grid', 'snap', 'view', 'canvas'])
   const by = Object.fromEntries(rows.map(r => [r.id, r]))
   assert.equal(by.grid.on, true)
@@ -48,8 +48,17 @@ test('the page menu lists what the phone hamburger had, with live toggles', () =
   by.snap.run()
   assert.deepEqual(ran, ['canvas', 'snap'])
   // without the engine's shell patch, the two rows that run engine actions by name are left out
-  const old = phoneMenuItems({ grid: false, snap: false, view: false, engine: false }, k => k, {}, () => {})
+  const old = phoneMenuItems({ grid: false, snap: false, view: false, paper: true, engine: false }, k => k, {}, () => {})
   assert.deepEqual(plain(old.map(r => r.id)), ['export', 'library', 'grid', 'snap', 'view', 'canvas'])
+})
+
+test('on an infinite canvas the last row is the background alone, and it goes away in view mode', () => {
+  const { phoneMenuItems } = load('src/phone/menu.ts')
+  const rows = st => plain(phoneMenuItems({ grid: false, snap: false, engine: true, ...st }, k => k, {}, () => {})).filter(r => r.id === 'canvas').map(r => r.label)
+  assert.deepEqual(rows({ paper: true, view: false }), ['phoneboard.canvas'])
+  assert.deepEqual(rows({ paper: false, view: false }), ['phoneboard.background'])
+  assert.deepEqual(rows({ paper: true, view: true }), ['phoneboard.canvas'])
+  assert.deepEqual(rows({ paper: false, view: true }), [], 'its drawer would be empty')
 })
 
 test('the pen preference has three states and is seeded with penDetected', () => {

@@ -20,6 +20,8 @@ export const MENU_LABELS: Record<MenuId, string> = {
   view: 'boardview.view',
   canvas: 'phoneboard.canvas',
 }
+/** 无限画布的抽屉里没有纸张,那一行和抽屉只叫「画布背景」。 */
+export const canvasLabel = (paper: boolean): string => (paper ? MENU_LABELS.canvas : 'phoneboard.background')
 
 /** 每行在哪一节:动作一节、开关一节、画布设置一节。 */
 const SECTION: Record<MenuId, number> = { export: 0, 'copy-png': 0, find: 0, library: 0, grid: 1, snap: 1, view: 1, canvas: 2 }
@@ -29,6 +31,8 @@ export interface MenuState {
   grid: boolean
   snap: boolean
   view: boolean
+  /** 这块白板有纸张 */
+  paper: boolean
   /** 引擎打了外壳补丁(复制为 PNG / 查找要按名字跑引擎动作) */
   engine: boolean
 }
@@ -40,9 +44,11 @@ export function phoneMenuItems(
   run: (id: MenuId) => void,
 ): BoardMenuItem[] {
   const on: Partial<Record<MenuId, boolean>> = { grid: st.grid, snap: st.snap, view: st.view }
-  return ORDER.filter((id) => st.engine || (id !== 'copy-png' && id !== 'find')).map((id) => ({
+  // 查看模式下抽屉里不出画布背景,无限画布又没有纸张:抽屉是空的,那一行不列
+  const shown = (id: MenuId): boolean => id === 'canvas' ? st.paper || !st.view : st.engine || (id !== 'copy-png' && id !== 'find')
+  return ORDER.filter(shown).map((id) => ({
     id,
-    label: t(MENU_LABELS[id]),
+    label: t(id === 'canvas' ? canvasLabel(st.paper) : MENU_LABELS[id]),
     ...(icons[id] ? { icon: icons[id] } : {}),
     ...(id in on ? { on: !!on[id] } : {}),
     section: SECTION[id],

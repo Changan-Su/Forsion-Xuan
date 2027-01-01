@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.10
+
+- An infinite canvas no longer offers paper sizes in its menu. To write page by page, create a notebook. Boards that already have paper keep paper, orientation and page layout; "Infinite" can be undone until the menu is closed.
+- On phones, the row "Canvas and paper" is called "Canvas background" on an infinite canvas, and is not listed in view mode, where there is nothing to set.
+- 无限画布的菜单里不再有纸张。要一页一页地写，就新建笔记本。已经有纸张的白板照旧能改纸张、方向和页面排布；点了「无限」，菜单关上之前还能改回来。
+- 手机上，无限画布的「画布与纸张」改叫「画布背景」；查看模式下没有可设的，这一行不列。
+
 ## 0.2.9
 
 - Notebook pages can scroll up and down as one strip instead of turning sideways. The page in charge is a canvas, the others are their pictures; the pen writes on any page on screen, a stroke belongs to the page it was started on, and each page keeps its own undo history. Pull past the last page to add one.
