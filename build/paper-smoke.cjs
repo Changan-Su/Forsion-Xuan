@@ -433,27 +433,39 @@ async function narrowToolbar(t) {
   check(t.name('narrow to wide updates the paper toolbar without remounting the canvas'), await page.evaluate(() => !document.querySelector('.amx-boardhost').hasAttribute('data-toolbar-narrow') && window.__paperCanvas === (document.querySelector('.excalidraw canvas.interactive') || document.querySelector('.excalidraw canvas'))))
 }
 
-/** An infinite canvas offers no paper: pages are what a notebook is for. A board that has paper keeps its section. */
 async function paperSection(t) {
   const { page, h } = t
-  const heads = () => page.locator('.amx-bs-h').allTextContents()
+  const sizes = () => page.locator('.amx-bs-chip').filter({ hasText: /^(A4|A5|B4|B5|Infinite)$/ }).allTextContents()
   const chip = (name) => page.locator('.amx-bs-chip').filter({ hasText: new RegExp(`^${name}$`) })
+  const menu = async () => { await page.locator('.main-menu-trigger').click(); await page.locator('.dropdown-menu').first().waitFor() }
+  const board = (on) => page.locator(`.amx-boardhost${on ? '[data-paper]' : ':not([data-paper])'}`).waitFor()
   await h.mountCanvas(scene([box('a', 40, 60)]), { settings: { paper: null } })
-  await page.locator('.main-menu-trigger').click()
-  await page.locator('.main-menu, .dropdown-menu').first().waitFor()
-  check(t.name('an infinite canvas offers no paper'), !(await heads()).includes('Paper') && !(await chip('A4').count()), (await heads()).join())
-  await t.open([box('a', 40, 60)], {})
+  await board(false)
+  await menu()
+  check(t.name('an infinite canvas offers no paper'), !(await sizes()).length, (await sizes()).join())
+  const was = { paper: 'A4', landscape: true, flow: 'h', pageFirst: -1, pageLast: 2, pattern: 'dots' }
+  await t.open([box('a', 40, 60)], was)
   await openPaperPanel(t)
   await chip('Infinite').click()
-  check(t.name('taking the paper away can be undone while the menu is open'), (await heads()).includes('Paper') && await chip('A4').count() === 1)
+  await board(false)
+  // What a host reads back after writing a board without paper
+  await page.evaluate(() => window.__setBoard({ landscape: false, flow: 'v', pageFirst: 0, pageLast: 0, pattern: null }))
+  check(t.name('the sizes stay until the menu closes'), (await sizes()).length === 5, (await sizes()).join())
   await chip('A4').click()
-  await page.locator('.amx-grid').first().waitFor()
+  await board(true)
+  const now = await page.evaluate(() => window.__settings)
+  check(t.name('picking a size again brings back the layout'), Object.entries(was).every(([k, v]) => now[k] === v), JSON.stringify(now))
+  await chip('Portrait').click()
+  await page.waitForFunction(() => !window.__settings.landscape)
+  await chip('A5').click()
+  await page.waitForFunction(() => window.__settings.paper === 'A5')
+  check(t.name('what was brought back is not applied a second time'), await page.evaluate(() => !window.__settings.landscape))
   await chip('Infinite').click()
+  await board(false)
   await page.keyboard.press('Escape')
   await page.locator('.amx-bs').waitFor({ state: 'detached' })
-  await page.locator('.main-menu-trigger').click()
-  await page.locator('.main-menu, .dropdown-menu').first().waitFor()
-  check(t.name('the next time the menu opens the paper is gone'), !(await chip('A4').count()))
+  await menu()
+  check(t.name('the sizes are gone the next time the menu opens'), !(await sizes()).length)
 }
 
 async function main() {

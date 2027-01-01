@@ -545,7 +545,7 @@ export default function ExcalidrawCanvas({
     if (!api || shellKind !== 'page') return []
     const st = api.getAppState()
     const engine = shellEngine(api)
-    return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, paper: !!settings.paper, engine: !!engine }, t, MENU_ICONS, (id) => {
+    return phoneMenuItems({ grid: gridRef.current.model.on, snap: st.objectsSnapModeEnabled, view: st.viewModeEnabled, paper: paged || !!settings.paper, engine: !!engine }, t, MENU_ICONS, (id) => {
       if (!alive.current || !pageShell.current) return
       if (id === 'export') api.updateScene({ appState: { openDialog: { name: 'imageExport' } } as Partial<AppState> as AppState, captureUpdate: CaptureUpdateAction.NEVER })
       else if (id === 'copy-png') engine?.run('copyAsPng')
@@ -1633,14 +1633,14 @@ export default function ExcalidrawCanvas({
             </MainMenu.Item>
           )}
           <MainMenu.DefaultItems.ChangeCanvasBackground />
-          {/* 外壳下属性面板密度挪进了插件设置页(main.js),菜单里不再出 */}
+          {/* 外壳下,属性面板密度在插件设置页(main.js)里调 */}
           <BoardPanel inMenu settings={settings} book={paged} onSettings={changePaper} uiMode={uiMode} onUiMode={setBoardUiMode} showUiMode={!shellUi} />
         </MainMenu>
         {/* 「画布与纸张」抽屉(页面「⋯」那一行开)。放在 <Excalidraw> 里面再 portal 出去:引擎的画布背景取色器要它的 context
             (同汉堡菜单里那一项,能输色值、开调色板;查看模式下它自己不出)。「跟纸面」一项在它前面,查看模式下同样不给改。 */}
         {shellKind === 'page' && root &&
           createPortal(
-            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t(canvasLabel(!!settings.paper))} testId="board-phone-canvas">
+            <Sheet open={canvasSheet} onClose={() => setCanvasSheet(false)} label={t(canvasLabel(paged || !!settings.paper))} testId="board-phone-canvas">
               {!ui.view && (
                 <div className="amx-drawer-row">
                   <button type="button" className="amx-drawer-chip" data-on={paperBg || undefined} aria-pressed={paperBg} data-board-paperbg
@@ -1833,21 +1833,33 @@ function BoardPanel({
   const { t } = useI18n()
   const patch = onSettings
   const customOrder = !isDefaultLayout(useSyncExternalStore(subscribeToolbarLayout, getToolbarLayout, getToolbarLayout))
-  // 无限画布不出纸张:要一页一页就新建笔记本。打开面板时有纸张的,改成「无限」后这一段留到面板关上,点错了还能改回来。
-  const [opened] = useState(!!settings.paper)
-  const paper = book || opened || !!settings.paper
+  // 无限画布不出纸张。在这里点了「无限」的,这一段留到面板关上:宿主存 paper: null 时会把方向、排布、纸样和加过的页一起删掉,
+  // 所以先记下来,再选尺寸时一并还回去。
+  const [taken, setTaken] = useState<{ was: Partial<BoardSettings>; back: boolean } | null>(null)
+  const paper = book || !!settings.paper || !!taken
+  const pickInfinite = (): void => {
+    if (settings.paper && (!taken || taken.back)) {
+      const { pattern, landscape, flow, pageFirst, pageLast } = settings
+      setTaken({ was: { pattern, landscape, flow, pageFirst, pageLast }, back: false })
+    }
+    patch({ paper: null })
+  }
+  const pickSize = (p: (typeof PAPER_IDS)[number]): void => {
+    patch(taken && !taken.back ? { ...taken.was, paper: p } : { paper: p })
+    if (taken) setTaken({ ...taken, back: true })
+  }
   if (!paper && !showUiMode && !(showReset && customOrder)) return null
   const body = (
     <div className="amx-bs">
       {paper && <><div className="amx-bs-h">{t('excalicanvas.paper')}</div>
       <div className="amx-bs-row">
         {!book && (
-          <button className="amx-bs-chip" data-on={!settings.paper || undefined} onClick={() => patch({ paper: null })}>
+          <button className="amx-bs-chip" data-on={!settings.paper || undefined} onClick={pickInfinite}>
             {t('excalicanvas.paperNone')}
           </button>
         )}
         {PAPER_IDS.map((p) => (
-          <button key={p} className="amx-bs-chip" data-on={settings.paper === p || undefined} onClick={() => patch({ paper: p })}>
+          <button key={p} className="amx-bs-chip" data-on={settings.paper === p || undefined} onClick={() => pickSize(p)}>
             {p}
           </button>
         ))}
