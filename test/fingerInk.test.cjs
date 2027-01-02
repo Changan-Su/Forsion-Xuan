@@ -133,7 +133,7 @@ function emitter() {
   const mod = load('src/sceneEmit.ts', globals)
   const sent = []
   const e = mod.createSceneEmitter()
-  return { ...mod, sent, change: (sig, busy) => e.change(sig, busy, b => sent.push(`${sig}:${b}`)), settle: () => { const fn = pending; pending = null; fn?.() }, dispose: e.dispose }
+  return { ...mod, sent, change: (sig, busy) => e.change(sig, () => 'rest', busy, b => sent.push(`${sig}:${b}`)), settle: () => { const fn = pending; pending = null; fn?.() }, dispose: e.dispose }
 }
 
 test('changes go out at once, a pan goes out once it stops', () => {

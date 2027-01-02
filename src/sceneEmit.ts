@@ -4,28 +4,42 @@
  *  board, so doing it per frame stalls a phone and the stroke in progress loses samples.
  *  - A scene that differs from the last one sent goes out at once. While a contact is down the host gets a reader and
  *    serializes once, when it saves.
+ *  - A contact that changes nothing (a pan, a tap) sends nothing, neither while it is down nor when it lifts: reading
+ *    the whole board at the lift is a stall at the end of every swipe.
  *  - An unchanged scene goes out once the changes stop. The host compares it with the file, which is how ink that an
  *    outside write dropped gets saved again. */
 
 type Send = (inProgress: boolean) => void
 
 export function createSceneEmitter(delay = 400): {
-  change(signature: string, inProgress: boolean, send: Send): void
+  /** `rest` = what the file keeps apart from the elements. Only read when no contact is down: no gesture changes it. */
+  change(elements: string, rest: () => string, inProgress: boolean, send: Send): void
   dispose(): void
 } {
-  let last: string | null = null
+  let sentElements: string | null = null
+  let sentRest: string | null = null
+  /** The host holds a reader of an unfinished gesture: the lift replaces it with a finished scene. */
+  let open = false
   let timer: ReturnType<typeof setTimeout> | undefined
   return {
-    change(signature, inProgress, send) {
+    change(elements, rest, inProgress, send) {
       clearTimeout(timer)
-      // The lift is a change of its own: it replaces the reader with a finished scene.
-      const key = `${inProgress}|${signature}`
-      if (key === last) {
-        timer = setTimeout(() => send(inProgress), delay)
+      if (inProgress) {
+        if (elements === sentElements) return
+        sentElements = elements
+        open = true
+        send(true)
         return
       }
-      last = key
-      send(inProgress)
+      const now = rest()
+      if (!open && elements === sentElements && now === sentRest) {
+        timer = setTimeout(() => send(false), delay)
+        return
+      }
+      sentElements = elements
+      sentRest = now
+      open = false
+      send(false)
     },
     dispose: () => clearTimeout(timer),
   }
