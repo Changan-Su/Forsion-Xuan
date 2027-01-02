@@ -3,7 +3,7 @@ import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/t
 import { CaptureUpdateAction } from './forkRuntime'
 import { PENS, BOARD_PEN_ORDER, type PenType } from './pens'
 import { applyPen, widthPatch, clearPen } from './PenRow'
-import type { ToolRefs } from './BoardToolbar'
+import { toolbarActivation, type ToolRefs } from './BoardToolbar'
 import { channelFor, type Channel } from './inkPalette'
 import { z } from 'zod'
 import type { CanvasProps } from './canvasTypes'
@@ -117,7 +117,7 @@ export function useInk(
       },
       api,
     )
-    if (pen.pending) api.setActiveTool({ type: 'freedraw' })
+    if (pen.pending) api.setActiveTool({ type: 'freedraw' }, toolbarActivation)
     setMenu(null)
     refresh((n) => n + 1)
   }

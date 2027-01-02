@@ -8,6 +8,7 @@
 - Grid density can be set from the board menu and the phone's canvas settings, for endless boards, paper and notebook pages.
 - Infinite canvases offer no paper sizes. To write page by page, create a notebook. On a board that has paper, you can change the size, orientation and page layout as before. After you choose "Infinite", picking a size again brings back the orientation, layout and added pages until the menu or drawer is closed.
 - On phones, the row for canvas settings is "Canvas background" on an infinite canvas. View mode hides it there.
+- Swiping right after choosing the hand tool pans the board instead of switching back to selection. On paper boards, swiping again while the last page is still springing back counts toward adding a page.
 - Writing no longer lays out the paper again for every pen sample, and paper and ink stay together when a sidebar changes the board's width.
 - 移动画布时保留已经画好的部分，只补画新露出来的那一条；橡皮只重画它标记的笔画。纸张白板和无限白板松手后会继续滑一段。
 - 平移和轻点不再把场景交给宿主。`onSceneChange` 只在元素、背景或图片有变化时调用，白板静下来后再补一次。
@@ -15,6 +16,7 @@
 - 白板菜单和手机的画布设置里可以调网格密度，无限画布、纸张和笔记本页都能用。
 - 无限画布的菜单里没有纸张。要一页一页地写，就新建笔记本。带纸张的白板可以照常改尺寸、方向和页面排布。点了「无限」后，菜单或抽屉关上之前再选一个尺寸，方向、排布和加过的页都会回来。
 - 手机上，无限画布的画布设置那一行叫「画布背景」，查看模式下不列。
+- 选了抓手马上上滑，也会移动画布，不再跳回选择工具。纸张白板在末页回弹途中接着上滑，也能加页。
 - 写字时不再为每个笔尖采样重新排版纸张；侧栏改变白板宽度时，纸张和笔迹一起移动。
 
 ## 0.2.9

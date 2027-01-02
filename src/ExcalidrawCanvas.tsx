@@ -50,7 +50,7 @@ import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/ty
 import { reconcileElements, sameElements, type SceneElement, type SceneLike } from './reconcile'
 import { registerMessages, useI18n } from '@xuan/host'
 import {
-  atStripEnd,
+  pagePullStart,
   clampViewport,
   elementBounds,
   pageRange,
@@ -924,8 +924,8 @@ export default function ExcalidrawCanvas({
   const flingRef = useRef(fling)
   flingRef.current = fling
 
-  /** 这一次触摸:按下时的缩放,以及那时画面是不是已经停在页带尾巴上。鼠标和笔 = null。手指拖出界不当场顶住,松手再弹回来。 */
-  const finger = useRef<{ zoom: number; atEnd: boolean } | null>(null)
+  /** 按下时记住缩放和页尾回弹的剩余距离。鼠标和笔不参与拖页。 */
+  const finger = useRef<{ zoom: number; pullStart: number | null } | null>(null)
   /** 还按在屏幕上的手指。不能只看 cursorButton:手指刚按下时引擎还会报一两次「没按着」。 */
   const touches = useRef(new Set<number>())
   /** 手指把页带尾巴拖出去了多远(见 PULL_ADD);按钮的字跟着换。 */
@@ -992,8 +992,9 @@ export default function ExcalidrawCanvas({
       //    松手后 cursorButton 翻回 up 会再来一次事件,那时补纠。
       const down = st.cursorButton === 'down' || touches.current.size > 0
       const touch = finger.current
-      // 捏合不算拖页:缩放变了就不加页。从页带中间一路划下来的也不算,要停在末尾以后再拖
-      pull.current = canPull && touch?.atEnd && Math.abs(camera.zoom - touch.zoom) < 1e-3 ? (down ? pullPastEnd(settings, camera, next) : pull.current) : 0
+      // 只接受从页尾起手的单指拖动。捏合和从页带中间一路划到底都不加页。
+      if (!canPull || touch?.pullStart == null || Math.abs(camera.zoom - touch.zoom) >= 1e-3) pull.current = 0
+      else if (down) pull.current = pullPastEnd(settings, camera, next, touch.pullStart)
       if (down) {
         setPullHint(pull.current >= PULL_ADD ? 'release' : pull.current > 8 ? 'pull' : null)
         return view
@@ -1600,10 +1601,11 @@ export default function ExcalidrawCanvas({
         if (e.isPrimary) {
           const st = e.pointerType === 'touch' ? api?.getAppState() : null
           const at = st && { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }
-          finger.current = at ? { zoom: at.zoom, atEnd: atStripEnd(settings, at, bounds.current, { pads: pads.current, minZoom: minZoom.current }) } : null
+          finger.current = at ? { zoom: at.zoom, pullStart: pagePullStart(settings, at, bounds.current, { pads: pads.current, minZoom: minZoom.current }) } : null
+          pull.current = 0
           touches.current.clear() // 主触点按下 = 屏幕上没有别的手指,抬起事件丢了的一并清掉
         } else if (finger.current) {
-          finger.current = { ...finger.current, atEnd: false } // 两指平移不算拖页
+          finger.current = { ...finger.current, pullStart: null } // 两指平移不算拖页
         }
         if (e.pointerType === 'touch') {
           touches.current.add(e.pointerId)

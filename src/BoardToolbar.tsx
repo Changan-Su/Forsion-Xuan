@@ -116,6 +116,9 @@ export const LABEL_KEYS: Record<ToolId, string> = {
   laser: 'boardtoolbar.toolLaser',
 }
 
+/** 同一次点击里把工具交给引擎，下一次按下就能用。老引擎忽略额外选项。 */
+export const toolbarActivation = { toggle: false, __forsionToolbar: true } as const
+
 /** 点一颗工具。工具栏按钮和数字快捷键**共用这一份** —— 分两处写迟早会分叉。 */
 export function activateTool(id: ToolId, api: ExcalidrawImperativeAPI, refs: ToolRefs): void {
   const st = api.getAppState()
@@ -123,20 +126,20 @@ export function activateTool(id: ToolId, api: ExcalidrawImperativeAPI, refs: Too
     case 'lock':
       // 锁 = 「画完保持工具选中」,不是一个工具。原样把当前工具再设一遍、只翻 locked。
       // 展开 activeTool 是为了带上自定义工具的 customType(联合类型里它是必填)。
-      api.setActiveTool({ ...st.activeTool, locked: !st.activeTool.locked } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0])
+      api.setActiveTool({ ...st.activeTool, locked: !st.activeTool.locked } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0], toolbarActivation)
       return
     case 'shape':
-      api.setActiveTool({ type: refs.group.current.shape })
+      api.setActiveTool({ type: refs.group.current.shape }, toolbarActivation)
       return
     case 'line':
-      api.setActiveTool({ type: refs.group.current.line })
+      api.setActiveTool({ type: refs.group.current.line }, toolbarActivation)
       return
     case 'freedraw':
     case 'highlighter':
       refs.ink?.(id === 'highlighter')
       return
     default:
-      api.setActiveTool({ type: id })
+      api.setActiveTool({ type: id }, toolbarActivation)
   }
 }
 

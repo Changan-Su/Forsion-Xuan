@@ -196,8 +196,37 @@ async function touchOnly(t) {
   }
 
   await t.open([box('a', 40, 60)], { pageLast: 2 })
-  await page.locator('.amx-tool[title^="Hand"]').click()
+  // A timer can lose the race to the next touch. Check after React has handled the
+  // click, before a timer (or the next input event) can run.
+  const tools = await page.evaluate(async () => {
+    const active = []
+    for (const id of ['hand', 'freedraw', 'selection', 'hand']) {
+      document.querySelector(`button[data-tool="${id}"]`).click()
+      await Promise.resolve()
+      active.push(document.querySelector('[data-tool][data-on]:not([data-tool="lock"])')?.dataset.tool)
+    }
+    return active
+  })
+  check(t.name('each toolbar choice applies before the next touch'), tools.join() === 'hand,freedraw,selection,hand', tools.join())
   await t.settle(150)
+  if (size.width >= A4.w) {
+    // Dispatch both choices in one task so the engine's timer cannot run between them.
+    const shortcut = (hand) => page.evaluate((hand) => {
+      const canvas = document.querySelector('.excalidraw')
+      canvas.focus()
+      for (const type of ['keydown', 'keyup']) {
+        canvas.dispatchEvent(new KeyboardEvent(type, { key: 'r', code: 'KeyR', keyCode: 82, bubbles: true, cancelable: true }))
+      }
+      if (hand) document.querySelector('button[data-tool="hand"]').click()
+    }, hand)
+    await shortcut(false)
+    await t.settle(150)
+    check(t.name('the rectangle shortcut selects a shape'), await page.locator('[data-tool="shape"][data-on]').count() === 1)
+    await page.locator('button[data-tool="selection"]').click()
+    await shortcut(true)
+    await t.settle(150)
+    check(t.name('a queued shortcut cannot override the next toolbar click'), await page.locator('[data-tool="hand"][data-on]').count() === 1)
+  }
   const mid = [size.width / 2, size.height / 2]
   const before = (await t.pages())[0]
   let lift = await t.touch([[[mid[0] - 120, mid[1]], [mid[0] - 25, mid[1]]], [[mid[0] + 120, mid[1]], [mid[0] + 25, mid[1]]]])
@@ -210,11 +239,19 @@ async function touchOnly(t) {
 
   const count = async () => (await t.pages()).length
   const swipe = async (from, to) => (await t.touch([[[mid[0], mid[1] + from], [mid[0], mid[1] - to]]], 8))()
-  await t.open([box('a', 40, 60), box('c', 40, 2 * A4.stride + 60)], {})
-  await page.locator('.amx-tool[title^="Hand"]').click()
-  for (let i = 0; i < 14; i++) { await swipe(150, 180); await t.settle(120) }
-  await t.settle()
-  check(t.name('swiping hard past the end leaves one blank page at most'), (await count()) === 4, `${await count()} pages`)
+  for (const motion of [true, false]) {
+    await page.evaluate(on => { window.__motion = on }, motion)
+    const mode = motion ? 'spring-back' : 'reduced motion'
+    await t.open([box('a', 40, 60), box('c', 40, 2 * A4.stride + 60)], {})
+    await page.locator('.amx-tool[title^="Hand"]').click()
+    await swipe(150, 180)
+    await t.settle(120)
+    const first = (await t.pages())[0]
+    check(t.name(`${mode}: the first swipe pans and leaves the hand tool active`), first.y < 0 && await page.locator('[data-tool="hand"][data-on]').count() === 1, `top ${first.y}`)
+    for (let i = 1; i < 14; i++) { await swipe(150, 180); await t.settle(120) }
+    await t.settle()
+    check(t.name(`${mode}: repeated swipes past the end add exactly one blank page`), (await count()) === 4, `${await count()} pages`)
+  }
 
   await t.open([box('a', 40, 60), box('c', 40, 2 * A4.stride + 60)], {})
   await page.locator('.amx-tool[title^="Hand"]').click()
