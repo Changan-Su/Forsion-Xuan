@@ -21,7 +21,8 @@
   box-shadow: 0 0 0 1px var(--amx-grid-line); /* 有纸张时这圈就是纸边 */
 }
 .excalidraw.theme--dark .amx-grid { mix-blend-mode: screen; }
-.amx-matte { position: absolute; inset: 0; z-index: 3; background: var(--amx-matte); touch-action: none; }
+.amx-mattebox { position: absolute; inset: 0; z-index: 3; overflow: hidden; overflow: clip; pointer-events: none; }
+.amx-matte { position: absolute; inset: 0; background: var(--amx-matte); touch-action: none; pointer-events: auto; }
 /* 页带两端的「新建页面」。必须画在遮罩之后(DOM 顺序)才点得到 —— 遮罩是吃指针事件的。 */
 .amx-pageadd {
   position: absolute; z-index: 3; transform: translate(-50%, -50%);
@@ -79,10 +80,6 @@
 .amx-boardhost .excalidraw .amx-pagepill[data-up] { bottom: calc(var(--amx-foot, 52px) + 8px); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill { inset-inline-end: auto; left: 50%; transform: translateX(-50%); bottom: calc(var(--amx-foot, 64px) + 8px); box-shadow: var(--shadow-island); }
 .amx-boardhost[data-phone] .excalidraw .amx-pagepill :is(button, .amx-pagepill-n) { background-color: transparent; }
-/* 左右排布时按钮立起来:横躺着要占掉一大条页外空间,竖起来只占十几像素,正好塞进页间的余量。
-   两端各转一边,文字都朝着背离纸的方向读(右侧自上而下、左侧自下而上,竖排标签的惯例)。 */
-.amx-pageadd[data-flow='h'][data-end='after'] { transform: translate(-50%, -50%) rotate(90deg); }
-.amx-pageadd[data-flow='h'][data-end='before'] { transform: translate(-50%, -50%) rotate(-90deg); }
 
 /* ⚠️ fork 把 `.Island.App-toolbar` 改成了 flex row(托盘档要横排),而 HintViewer 是它的第一个子元素
    —— 常规/紧凑档下就被挤成工具条左边一竖溜字,还把整条工具岛从 60px 撑到 250px 高。

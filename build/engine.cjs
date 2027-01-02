@@ -207,6 +207,45 @@ const SHELL_PATCHES = [
     '(0,dA.jsxs)("div",{className:"amx-vsa-undo",style:{display:"flex",flexDirection:"row",gap:I},children:[(0,dA.jsx)("div",{className:"compact-action-item",children:t("undo")})',
   ],
 ]
+/** Drawing finished ink again (logic in src/scrollPaint.ts): what a pan or an eraser move draws. Without the hooks the
+ *  engine draws everything every time. Same rules as above; a change here adds one to PAINT_PATCH. */
+const PAINT_PATCH = 1
+const PAINT_HOOK = 'globalThis.__forsionScrollPaint'
+const PAINT_PATCHES = [
+  // renderStaticScene. `j_` calls itself from the hook with `forsionPart` set.
+  [
+    'j_=({canvas:A,rc:e,elementsMap:t,allElementsMap:o,visibleElements:i,scale:a,appState:r,renderConfig:n})=>{if(A===null)return;let{renderGrid:g=!0',
+    `j_=__fs=>{if(__fs.canvas&&!__fs.forsionPart&&${PAINT_HOOK}?.paintStatic(__fs,j_))return;let{canvas:A,rc:e,elementsMap:t,allElementsMap:o,visibleElements:i,scale:a,appState:r,renderConfig:n}=__fs;if(A===null)return;let{renderGrid:g=!0`,
+  ],
+  // StaticCanvas: also hand over the scene nonce and the state it compares itself (`ZQA`).
+  [
+    'kk({canvas:i,rc:A.rc,scale:A.scale,elementsMap:A.elementsMap,allElementsMap:A.allElementsMap,visibleElements:A.visibleElements,appState:A.appState,renderConfig:A.renderConfig},Ku())',
+    'kk({canvas:i,rc:A.rc,scale:A.scale,elementsMap:A.elementsMap,allElementsMap:A.allElementsMap,visibleElements:A.visibleElements,appState:A.appState,renderConfig:A.renderConfig,canvasNonce:A.canvasNonce,paintState:ZQA(A.appState)},Ku())',
+  ],
+  // The map of drawn elements is made again for every scroll position although nothing in it depends on one.
+  [
+    '{elementsMap:c,newElementCanvasElement:C}=this.getRenderableElementsMap({elements:I,editingTextElement:s,newElement:l})',
+    `{elementsMap:c,newElementCanvasElement:C}=(${PAINT_HOOK}?.keepMap??((_,__,f)=>f()))(this,[I,s,l,e],()=>this.getRenderableElementsMap({elements:I,editingTextElement:s,newElement:l}))`,
+  ],
+  // Grid: lines and dashes sit at fixed places of the board. By default both depend on the scroll position, so a line drawn
+  // at the edge would not continue the one that was moved.
+  ['a.value===1&&A.translate(C%1?0:.5,B%1?0:.5)', 'a.value===1&&A.translate(.5,.5)'],
+  [
+    'A.beginPath(),A.setLineDash(p?[]:m),A.strokeStyle=p?I:c,A.moveTo(h,B-e)',
+    'A.lineDashOffset=(B-e-i)%(4*u+2*E),A.beginPath(),A.setLineDash(p?[]:m),A.strokeStyle=p?I:c,A.moveTo(h,B-e)',
+  ],
+  [
+    'A.beginPath(),A.setLineDash(p?[]:m),A.strokeStyle=p?I:c,A.moveTo(C-e,h)',
+    'A.lineDashOffset=(C-e-o)%(4*u+2*E),A.beginPath(),A.setLineDash(p?[]:m),A.strokeStyle=p?I:c,A.moveTo(C-e,h)',
+  ],
+  // Bounds of a freehand stroke.
+  ['gbA=A=>{let[e,t,o,i]=fl(A.points)', `gbA=A=>{let[e,t,o,i]=(${PAINT_HOOK}?.pointBounds??fl)(A.points)`],
+  // The eraser moved without marking or releasing anything: nothing to draw (its trail draws itself).
+  [
+    'let i=this.eraserTrail.addPointToPath(o.x,o.y,t.altKey);this.elementsPendingErasure=new Set(i)',
+    `let i=this.eraserTrail.addPointToPath(o.x,o.y,t.altKey);if(${PAINT_HOOK}?.sameErasure(this.elementsPendingErasure,i))return;this.elementsPendingErasure=new Set(i)`,
+  ],
+]
 function applyPatches(src, patches, what) {
   for (const [from, to] of patches) {
     const n = src.split(from).length - 1
@@ -218,9 +257,10 @@ function applyPatches(src, patches, what) {
 function patchEngine(src) {
   src = applyPatches(applyPatches(applyPatches(src, PEN_PATCHES, '手写笔'), TEXT_PATCHES, '文案'), PAPER_PATCHES, '纸面底色')
   src = applyPatches(src, SHELL_PATCHES, '外壳')
-  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};globalThis.__forsionPaperPatch=${PAPER_PATCH};globalThis.__forsionShellPatch=${SHELL_PATCH};\n`
+  src = applyPatches(src, PAINT_PATCHES, '增量绘制')
+  return `${src}\n;globalThis.__forsionPenPatch=${PEN_PATCH};globalThis.__forsionTextPatch=${TEXT_PATCH};globalThis.__forsionPaperPatch=${PAPER_PATCH};globalThis.__forsionShellPatch=${SHELL_PATCH};globalThis.__forsionPaintPatch=${PAINT_PATCH};\n`
 }
-const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}+paper${PAPER_PATCH}+shell${SHELL_PATCH}`
+const STAMP = `+pen${PEN_PATCH}+text${TEXT_PATCH}+paper${PAPER_PATCH}+shell${SHELL_PATCH}+paint${PAINT_PATCH}`
 const nonEmpty = (p) => {
   try {
     return fs.statSync(p).size > 0

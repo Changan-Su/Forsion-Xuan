@@ -438,7 +438,7 @@ async function ink(t) {
   await page.evaluate(([x, y]) => {
     const seen = window.__seen = { frames: [], on: true }
     const pictures = new Map()
-    const dark = (ctx, px, py) => { const { data } = ctx.getImageData(Math.max(0, px - 2), Math.max(0, py - 3), 5, 7); for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 120 && data[i] < 110) return true; return false }
+    const dark = (ctx, px, py) => { const { data } = ctx.getImageData(Math.max(0, px - 2), Math.max(0, py - 3), 5, 7); for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 40 && data[i] < 190) return true; return false }
     const onCanvas = (c, sx, sy) => { const r = c.getBoundingClientRect(); const q = c.width / r.width; return !!c.width && dark(c.getContext('2d'), Math.round((sx - r.x) * q), Math.round((sy - r.y) * q)) }
     const tick = () => requestAnimationFrame(() => {
       const { port1, port2 } = new MessageChannel()

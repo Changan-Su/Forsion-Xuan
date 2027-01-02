@@ -51,5 +51,12 @@ test('the shell patch lands exactly once at each hook', () => {
   assert.equal(count(engine, '(0,dA.jsxs)("div",{className:"amx-vsa-undo"'), 1)
   assert.equal(count(engine, '(0,Yt.jsx)(VsA,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l,setAppState:o})'), 1)
   assert.equal(count(engine, 'function scheduleTool(app, options, apply)'), 1)
-  assert.equal(read('assets/.version').endsWith('+shell5'), true)
+  assert.equal(read('assets/.version').includes('+shell5'), true)
+})
+test('the painting patch lands exactly once at each hook', () => {
+  const engine = read('assets/excalidraw.js')
+  assert.ok(engine.includes('globalThis.__forsionPaintPatch=1;'))
+  for (const hook of ['paintStatic(', 'pointBounds??', 'sameErasure(', 'keepMap??']) assert.equal(count(engine, `globalThis.__forsionScrollPaint?.${hook}`), 1, hook)
+  assert.equal(count(engine, 'canvasNonce:A.canvasNonce,paintState:ZQA(A.appState)'), 1)
+  assert.equal(read('assets/.version').endsWith('+paint1'), true)
 })

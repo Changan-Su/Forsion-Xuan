@@ -92,7 +92,7 @@ const host = {
 window.__xuanReady = ForsionXuanRenderer.open(host).then(r => { window.__xuan = r; return r.agent && r.agent.version })
 </script></body></html>`
 
-async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(ROOT, 'assets'), headless = true, phone = false, touch } = {}) {
+async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(ROOT, 'assets'), headless = true, phone = false, touch, scale = 1 } = {}) {
   for (const f of ['renderer.js', 'renderer.css', 'excalidraw.js', 'excalidraw.css', 'fonts']) {
     if (!fs.existsSync(path.join(assetsDir, f))) throw new Error(`${path.join(assetsDir, f)} missing; run npm run build`)
   }
@@ -108,6 +108,7 @@ async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(
     }
   }
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US',
+    deviceScaleFactor: scale,
     // A touch tablet: { width, height }
     ...(touch ? { viewport: touch, screen: touch, hasTouch: true, isMobile: true } : {}),
     ...(phone ? {viewport:{width:390,height:844},screen:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36',hasTouch:true} : {}) })
@@ -125,7 +126,8 @@ async function openAgentPage({ assetsDir = process.env.XUAN_ASSETS || path.join(
   })
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(String(e && e.stack ? e.stack : e)))
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  // Recent Chrome refuses the engine's own `unload` listener and says so on every load. Nothing runs there but cleanup.
+  page.on('console', (m) => m.type() === 'error' && !/unload is not allowed in this document/.test(m.text()) && errors.push(m.text()))
   await page.goto(ORIGIN + '/')
   const version = await page.evaluate(() => window.__xuanReady)
   if (version !== 1) throw new Error(`renderer has no agent core (agent.version = ${version})`)
