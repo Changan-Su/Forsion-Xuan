@@ -44,6 +44,7 @@
     "smoke:agent": "node build/agent-smoke.cjs",
     "smoke:phone-drawer": "node build/phone-drawer-smoke.cjs",
     "smoke:phone-pen": "node build/phone-pen-smoke.cjs",
+    "smoke:ink-frames": "node build/ink-frames.cjs",
     "smoke:paper": "node build/paper-smoke.cjs",
     "smoke:book": "node build/book-smoke.cjs",
     "smoke:strip": "node build/strip-smoke.cjs"

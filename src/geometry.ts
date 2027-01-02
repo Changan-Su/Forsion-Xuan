@@ -97,9 +97,11 @@ export function elementBounds(els: readonly { x: number; y: number; width?: numb
     if (e.isDeleted) continue
     const x2 = e.x + (e.width ?? 0)
     const y2 = e.y + (e.height ?? 0)
-    b = b
-      ? { minX: Math.min(b.minX, e.x, x2), minY: Math.min(b.minY, e.y, y2), maxX: Math.max(b.maxX, e.x, x2), maxY: Math.max(b.maxY, e.y, y2) }
-      : { minX: Math.min(e.x, x2), minY: Math.min(e.y, y2), maxX: Math.max(e.x, x2), maxY: Math.max(e.y, y2) }
+    if (!b) b = { minX: e.x, minY: e.y, maxX: e.x, maxY: e.y }
+    b.minX = Math.min(b.minX, e.x, x2)
+    b.minY = Math.min(b.minY, e.y, y2)
+    b.maxX = Math.max(b.maxX, e.x, x2)
+    b.maxY = Math.max(b.maxY, e.y, y2)
   }
   return b
 }
