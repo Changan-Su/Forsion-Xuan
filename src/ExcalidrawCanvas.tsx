@@ -181,9 +181,10 @@ const GLIDE_MS = 240
 
 /** 引擎那块画布的框。放大书写的面板占着宿主的底部,那一截不算画布。 */
 const canvasBox = (host: HTMLElement): DOMRect => (host.querySelector('.excalidraw') ?? host).getBoundingClientRect()
+type CanvasRect = Pick<AppState, 'width' | 'height' | 'offsetLeft' | 'offsetTop'>
 
 /** 画布顶上和底下被工具岛、底栏盖住多高(画布 CSS px)。量不到(引擎界面还没画出来)的那一边 = null。 */
-function covered(host: HTMLElement, st: AppState): { top: number | null; bottom: number | null } {
+function covered(host: HTMLElement, st: Pick<AppState, 'width'>): { top: number | null; bottom: number | null } {
   const hb = canvasBox(host)
   const k = hb.width ? st.width / hb.width : 1
   const rects = (sel: string): DOMRect[] => [...host.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.height)
@@ -817,10 +818,10 @@ export default function ExcalidrawCanvas({
   const pads = useRef<Pads>({ top: 0, right: 0, bottom: 0, left: 0 })
   /** 纸张白板的缩小下限。磁贴和嵌入卡要整张适配,不设。 */
   const minZoom = useRef(0)
-  const measurePads = useCallback(() => {
+  const measurePads = useCallback((size?: CanvasRect) => {
     const host = hostRef.current
     if (!api || !host?.offsetWidth) return
-    const st = api.getAppState()
+    const st = size ?? api.getAppState()
     if (paged) placePill(host) // 先摆好再量:页码岛自己也算被盖住的那一截
     const { top, bottom } = covered(host, st)
     const band = preview || viewMode || paged ? 0 : ADD_BAND // 只读和笔记本里没有「新建页面」
@@ -908,7 +909,7 @@ export default function ExcalidrawCanvas({
    *     就是一路「推出去→弹回来」的闪烁拖影。同理层也得用钳制后的值排,否则层自己先漂出去。
    *     只有手指松开那一下例外:手指拖动时没有顶住,已经在界外了,用动画弹回来。 */
   const clampView = useCallback(
-    (view: { scrollX: number; scrollY: number; zoom: AppState['zoom'] }) => {
+    (view: { scrollX: number; scrollY: number; zoom: AppState['zoom'] }, resize?: CanvasRect) => {
       if (!api || clamping.current || glide.current || goPage.current !== null) return view // 正在下发或正要滑去新页,别自激
       const held = bookHandle.current?.hold(view)
       if (held) {
@@ -928,7 +929,8 @@ export default function ExcalidrawCanvas({
       const turn = agentView.current
       // 纠偏过的画面下一拍才提交,中间引擎还会再报一次纠偏前的(asked)
       const following = !!turn?.camera && (sameCamera(turn.camera, camera) || (!!asked.current && sameCamera(asked.current, camera)))
-      const next = clampViewport(settings, { ...camera, width: st.width, height: st.height }, pendingPaperBounds.current ?? bounds.current, { pads: pads.current, minZoom: following ? 0 : minZoom.current })
+      const { width, height } = resize ?? st
+      const next = clampViewport(settings, { ...camera, width, height }, pendingPaperBounds.current ?? bounds.current, { pads: pads.current, minZoom: following ? 0 : minZoom.current })
       // ⚠️ 按着鼠标时绝不纠偏:excalidraw 是按**当下的** scrollX/zoom 把指针换算成场景坐标的,
       //    半途改视口 = 正在画的那一笔从光标底下滑开(表现就是「光标和实际作用位置偏移」)。
       //    松手后 cursorButton 翻回 up 会再来一次事件,那时补纠。
@@ -958,16 +960,17 @@ export default function ExcalidrawCanvas({
         glideTo(next)
         return view
       }
+      const corrected = { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } }
+      const captureUpdate = CaptureUpdateAction.NEVER // 视口纠偏不进 undo 栈
       clamping.current = true
       try {
-        api.updateScene({
-          appState: { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom as AppState['zoom']['value'] } },
-          captureUpdate: CaptureUpdateAction.NEVER, // 视口纠偏不进 undo 栈
-        })
+        // 只有改宽且确实需要纠偏时，才在浏览器绘制前一起提交画布和纸张的新位置。
+        if (resize) flushSync(() => api.updateScene({ appState: { ...resize, ...corrected }, captureUpdate }))
+        else api.updateScene({ appState: corrected, captureUpdate })
       } finally {
         clamping.current = false
       }
-      return { scrollX: next.scrollX, scrollY: next.scrollY, zoom: { value: next.zoom } as AppState['zoom'] }
+      return corrected
     },
     [api, settings, canPull, addPage, glideTo],
   )
@@ -1381,8 +1384,22 @@ export default function ExcalidrawCanvas({
   useEffect(() => {
     const el = hostRef.current
     if (!el || !api || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => {
+    // 侧栏动画可以只裁宿主，结束时才把画布收窄。只在画布本身改宽时同步尺寸和视口，
+    // 否则首帧仍按旧宽度居中，纸和笔迹都会偏向一侧。
+    const paperBoard = settings.paper && !paged && !preview && !embed
+    const canvas = (paged || paperBoard) && el.querySelector('.excalidraw')
+    const ro = new ResizeObserver(entries => {
       syncZoom() // 从隐藏变可见的那一下:currentCSSZoom 这才有真值(见上面那条 effect 的长注释)
+      if (paperBoard && canvas && fitState.current === 'done' && entries.some(e => e.target === canvas)) {
+        const st = api.getAppState()
+        const { width, height, left: offsetLeft, top: offsetTop } = canvas.getBoundingClientRect()
+        if (width && height && width !== st.width) {
+          const size = { width, height, offsetLeft, offsetTop }
+          measurePads(size)
+          layout(clampView(st, size))
+          return
+        }
+      }
       measurePads()
       layout(clampView(api.getAppState()))
       // 引擎自己的 ResizeObserver 未必排在这条前面,等一帧它的 width/height 才是新的
@@ -1390,10 +1407,9 @@ export default function ExcalidrawCanvas({
     })
     ro.observe(el)
     // 放大书写的面板开关时宿主的框不变,变的是里面那块画布
-    const canvas = paged && el.querySelector('.excalidraw')
     if (canvas) ro.observe(canvas)
     return () => ro.disconnect()
-  }, [api, layout, clampView, syncZoom, tryFit, measurePads, paged])
+  }, [api, layout, clampView, syncZoom, tryFit, measurePads, paged, settings.paper, preview, embed])
 
   // 嵌入外壳:宿主宽度交给 CSS(--amx-embed-w),窄卡片里展开的完整工具条折行,「⋯」不会被挤出卡片(board.css 末尾)
   useEffect(() => {
