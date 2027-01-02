@@ -14,4 +14,6 @@ After building, run `npm run smoke:phone-drawer` to check lower and upper select
 
 Run `npm run smoke:ink-frames` after building to check pen samples, live ink paints and resize observer registrations on infinite and A4 boards.
 
+Run `npm run smoke:paper` to check page layout and touch gestures. The desktop case checks that the paper and its contents stay centered on the first frame after the sidebar changes the drawing area.
+
 The renderer contract is version 1. A change requiring a newer Forsion host also needs a corresponding `minAppVersion` in the manifest.
