@@ -433,6 +433,44 @@ async function narrowToolbar(t) {
   check(t.name('narrow to wide updates the paper toolbar without remounting the canvas'), await page.evaluate(() => !document.querySelector('.amx-boardhost').hasAttribute('data-toolbar-narrow') && window.__paperCanvas === (document.querySelector('.excalidraw canvas.interactive') || document.querySelector('.excalidraw canvas'))))
 }
 
+// Sample in the resize delivery before paint. Waiting for the next frame hides a stale camera.
+async function paperResize(t) {
+  await t.open([{ ...box('center', A4.w / 2 - 16, 234, 32, 32), backgroundColor: '#ff00ff' }], {})
+  const rows = await t.page.evaluate(async () => {
+    const host = document.querySelector('#canvas')
+    const board = host.querySelector('.excalidraw')
+    const grid = host.querySelector('.amx-grid')
+    const ink = host.querySelector('canvas.static')
+    const rows = []
+    const observer = new ResizeObserver(() => {
+      const { left, width } = board.getBoundingClientRect()
+      const sheet = grid.getBoundingClientRect()
+      const x = width / 2
+      const y = sheet.top - ink.getBoundingClientRect().top + 250
+      const [r, g, b] = ink.getContext('2d').getImageData(x * devicePixelRatio, y * devicePixelRatio, 1, 1).data
+      rows.push({ width, shift: sheet.left + sheet.width / 2 - left - x, ink: r > 220 && b > 220 && g < 40 })
+    })
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    // The desktop reserves the old canvas width while the sidebar opens.
+    board.style.width = '1280px'
+    host.style.width = '960px'
+    await frame()
+    await frame()
+    observer.observe(board)
+    board.style.width = ''
+    await frame()
+    for (const width of [1040, 1120, 1280]) {
+      host.style.width = width + 'px'
+      await frame()
+    }
+    observer.disconnect()
+    host.style.width = ''
+    return rows
+  })
+  check(t.name('paper and ink stay centered on the first paint at each width'),
+    rows.map(r => r.width).join() === '960,1040,1120,1280' && rows.every(r => Math.abs(r.shift) < 1 && r.ink), JSON.stringify(rows))
+}
+
 async function paperSection(t) {
   const { page, h } = t
   const sizes = () => page.locator('.amx-bs-chip').filter({ hasText: /^(A4|A5|B4|B5|Infinite)$/ }).allTextContents()
@@ -475,6 +513,7 @@ async function main() {
     device('narrow toolbar', {}, { width: 480, height: 820 }, narrowToolbar),
     device('paper section', {}, { width: 1280, height: 820 }, paperSection),
     device('desktop', {}, { width: 1280, height: 820 }, async (t) => {
+      await paperResize(t)
       await common(t, {})
       const { page } = t
       await t.open([box('a', 40, 60)], { pageLast: 1 })
