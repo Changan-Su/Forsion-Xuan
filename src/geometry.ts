@@ -345,16 +345,18 @@ export function clampViewport(
   return settled ? null : { scrollX, scrollY, zoom }
 }
 
-/** 画面是不是已经停在页带尾巴上(差几个像素也算)。 */
-export function atStripEnd(s: BoardSettings, v: Viewport, bounds: Bounds | null, opts: { pads?: Pads; minZoom?: number }): boolean {
+/** 按下时已越过页尾的距离(CSS px)。距页尾还差 4 px 以上时，这次手势只能滚动。 */
+export function pagePullStart(s: BoardSettings, v: Viewport, bounds: Bounds | null, opts: { pads?: Pads; minZoom?: number }): number | null {
   const end = clampViewport(s, { ...v, ...(s.flow === 'h' ? { scrollX: -1e7 } : { scrollY: -1e7 }) }, bounds, opts)
-  return !!end && end.zoom === v.zoom && Math.abs(s.flow === 'h' ? end.scrollX - v.scrollX : end.scrollY - v.scrollY) * v.zoom < 4
+  if (!end || end.zoom !== v.zoom) return null
+  const past = (s.flow === 'h' ? end.scrollX - v.scrollX : end.scrollY - v.scrollY) * v.zoom
+  return past > -4 ? Math.max(0, past) : null
 }
 
-/** 拖过了页带尾巴多少(画布 CSS px);没拖过 → 0。`next` = clampViewport 给出的落点。 */
-export function pullPastEnd(s: BoardSettings, v: { scrollX: number; scrollY: number; zoom: number }, next: { scrollX: number; scrollY: number; zoom: number } | null): number {
+/** 回弹途中可以继续拉。扣掉按下时的越界量，以免轻触就加页。 */
+export function pullPastEnd(s: BoardSettings, v: { scrollX: number; scrollY: number; zoom: number }, next: { scrollX: number; scrollY: number; zoom: number } | null, start = 0): number {
   if (!next || next.zoom !== v.zoom) return 0
-  return Math.max(0, (s.flow === 'h' ? next.scrollX - v.scrollX : next.scrollY - v.scrollY) * v.zoom)
+  return Math.max(0, (s.flow === 'h' ? next.scrollX - v.scrollX : next.scrollY - v.scrollY) * v.zoom - start)
 }
 
 const clampNum = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)

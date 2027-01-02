@@ -9,7 +9,7 @@ const esbuild = require('esbuild')
 const root = path.join(__dirname, '..')
 const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xuan-paper-')), 'geometry.cjs')
 esbuild.buildSync({ entryPoints: [path.join(root, 'src/geometry.ts')], bundle: true, format: 'cjs', platform: 'node', target: 'es2022', outfile, logLevel: 'silent' })
-const { DEFAULT_BOARD, PAGE_GAP, clampViewport, pageIndexAt, pageRect, pageZooms, paperSize, pullPastEnd, reflowPages } = require(outfile)
+const { DEFAULT_BOARD, PAGE_GAP, clampViewport, pageIndexAt, pagePullStart, pageRect, pageZooms, paperSize, pullPastEnd, reflowPages } = require(outfile)
 
 const a4 = { ...DEFAULT_BOARD, paper: 'A4' }
 const land = { ...a4, landscape: true }
@@ -62,6 +62,25 @@ test('pulling counts only what goes past the end of the strip', () => {
   assert.equal(pullPastEnd(a4, up, clampViewport(a4, up, null, { pads })), 0)
   assert.equal(pullPastEnd(a4, v, null), 0)
 })
+
+for (const flow of ['v', 'h']) {
+  test(`a new pull during spring-back counts only its own distance (${flow})`, () => {
+    const paper = { ...a4, pageLast: 3, flow }
+    const axis = flow === 'h' ? 'scrollX' : 'scrollY'
+    const end = clampViewport(paper, { ...phone, zoom: 0.5, scrollX: -9999, scrollY: -9999 }, null, { pads })
+    const at = px => ({ ...phone, ...end, [axis]: end[axis] - px / end.zoom })
+    const start = px => pagePullStart(paper, at(px), null, { pads })
+    assert.equal(start(-4), null)
+    assert.equal(start(-3), 0)
+    assert.equal(start(0), 0)
+    assert.equal(start(110), 110)
+    assert.equal(pagePullStart(paper, at(110), null, { pads, minZoom: 1 }), null)
+    for (const extra of [-30, 0, 40, 89, 90, 140]) {
+      const v = at(110 + extra)
+      near(pullPastEnd(paper, v, clampViewport(paper, v, null, { pads }), start(110)), Math.max(0, extra))
+    }
+  })
+}
 
 const el = (id, x, y, w = 50, h = 30, more = {}) => ({ id, type: 'rectangle', x, y, width: w, height: h, strokeWidth: 2, ...more })
 const apply = (els, moves) => els.map((e) => ({ ...e, ...moves.get(e.id) }))

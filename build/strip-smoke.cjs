@@ -10,7 +10,10 @@ const COLOURS = ['#e00000', '#00a000', '#0000e0', '#c000c0', '#c08000', '#00a0a0
 const bars = (k) => BARS.map((y, i) => ({ ...INK, type: 'rectangle', id: `b${k}-${i}`, x: 377, y, width: 40, height: 12, strokeColor: COLOURS[k % 6], backgroundColor: COLOURS[k % 6], versionNonce: 900 + k * 10 + i }))
 
 /** Runs in the page: watches every painted frame until told to stop. */
-function watch(BARS) {
+function watch({ bars: BARS, initialIds }) {
+  // Generated stroke and text IDs can start with p or b and a digit too.
+  // Keep the original IDs with each page so inserting a page cannot move the filter.
+  window.__book.pages.forEach((p, i) => { p.initialIds = new Set(initialIds[i]) })
   const w = window.__watch = { frames: [], paints: 0, on: true }
   if (!window.__paintHook) {
     const proto = CanvasRenderingContext2D.prototype
@@ -83,7 +86,7 @@ function strip(name, kind, run) {
         await page.waitForTimeout(350)
         // Once a phone has seen a pen its bar has no hand: there a finger always moves the page
         if (touch && await page.locator('.amx-tool[title^="Hand"]').last().isVisible()) await t.tool('Hand')
-        await page.evaluate(watch, BARS)
+        await page.evaluate(watch, { bars: BARS, initialIds: pages.map(p => p.elements.map(e => e.id)) })
       },
       frames: () => page.evaluate(() => window.__watch.frames),
       clear: () => page.evaluate(() => { window.__watch.frames.length = 0; window.__watch.paints = 0; window.__book.viewports.length = 0; window.__book.goes.length = 0; window.__book.saves.length = 0 }),
@@ -155,8 +158,10 @@ function strip(name, kind, run) {
         else await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
         await page.waitForTimeout(400)
       },
-      /** Strokes written during the check, per page. */
-      written: () => page.evaluate(() => window.__book.pages.map((p) => p.scene.elements.filter((e) => !e.isDeleted && !/^[pb]\d/.test(e.id)).map((e) => ({ type: e.type, x: e.x, y: e.y, n: e.points?.length, text: e.text })))),
+      /** New elements per page, including those written on a page created during the check. */
+      written: () => page.evaluate(() => window.__book.pages.map(p => p.scene.elements
+        .filter(e => !e.isDeleted && !p.initialIds?.has(e.id))
+        .map(e => ({ type: e.type, x: e.x, y: e.y, n: e.points?.length, text: e.text })))),
     })
     await run(t)
   })
@@ -476,12 +481,16 @@ async function ink(t) {
   const w = await t.written()
   const frames = await page.evaluate(() => { window.__seen.on = false; return window.__seen.frames })
   check(t.name('all three are on the page they were written on'), s.own === 1 && !w[0].length && w[1].length === 3 && !w[2].length, JSON.stringify([s.own, w.map((p) => p.length)]))
-  check(t.name('whole, and where the pen was'), w[1].every((e, i) => e.n >= 12 && Math.abs(e.x - LOWER[0]) < 2 && Math.abs(e.y - LOWER[1] - i * 60) < 4), JSON.stringify(w[1]))
+  check(t.name('whole, and where the pen was'), w[1].length === 3 && w[1].every((e, i) => e.n >= 12 && Math.abs(e.x - LOWER[0]) < 2 && Math.abs(e.y - LOWER[1] - i * 60) < 4), JSON.stringify(w[1]))
   const blank = frames.filter(([, a, b, c]) => !a && !b && !c)
   check(t.name('the ink never leaves the screen'), frames.length > 20 && frames.some((f) => f[0] === 'p1') && !blank.length, JSON.stringify([frames.length, blank.length, blank[0]]))
   await t.undo()
   const u = await t.written()
-  check(t.name('undo takes back one stroke, the last one'), u[1].length === 2 && Math.abs(u[1].at(-1).y - LOWER[1] - 60) < 4 && (await page.evaluate(() => window.__book.pages[1].scene.elements.filter((e) => /^p1/.test(e.id) && !e.isDeleted).length)) === 12, JSON.stringify(u[1]))
+  const originals = await page.evaluate(() => {
+    const p = window.__book.pages[1]
+    return p.scene.elements.filter(e => !e.isDeleted && e.type === 'freedraw' && p.initialIds.has(e.id)).length
+  })
+  check(t.name('undo takes back one stroke, the last one'), u[1].length === 2 && Math.abs(u[1].at(-1).y - LOWER[1] - 60) < 4 && originals === 12, JSON.stringify(u[1]))
   // Straight away: the stroke has not reached the other canvas yet. The button is only alive once page 1 has something to undo
   // The next canvas is mounted and waits for the picture of the page it leaves: until it takes over, the pen is still the old one's
   await halves(t, 3, { pictureDelay: 1500 })
@@ -626,7 +635,8 @@ async function leave(t) {
 async function remote(t) {
   const { page } = t
   const other = { ...INK, id: 'remote', type: 'freedraw', x: 200, y: 300, width: 55, height: 14, versionNonce: 77, points: Array.from({ length: 12 }, (_, j) => [j * 5, 0]), pressures: Array(12).fill(0.5) }
-  const arrive = (n) => page.evaluate(([n, e]) => { const p = window.__book.pages[n]; p.scene = { ...p.scene, elements: [...p.scene.elements, e] }; p.apply?.(p.scene) }, [n, other])
+  // Filtering by prefix would hide these new strokes along with the built-in strokes and colour bars.
+  const arrive = (n) => page.evaluate(([n, e]) => { const p = window.__book.pages[n]; p.scene = { ...p.scene, elements: [...p.scene.elements, e] }; p.apply?.(p.scene) }, [n, { ...other, id: n ? 'p1-new' : 'b0-new' }])
   await halves(t, 3, { delay: 350 })
   await (await t.pen(flat(...spotOn(await t.now(), 1, LOWER))))()
   await arrive(1)

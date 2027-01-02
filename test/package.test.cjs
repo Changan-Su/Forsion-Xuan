@@ -20,7 +20,7 @@ test('the package contains the patched engine, styles and offline font files', (
   const engine = read('assets/excalidraw.js')
   assert.ok(engine.includes('globalThis.__forsionPenPatch=7;'))
   assert.ok(engine.includes('globalThis.__forsionTextPatch=1;'))
-  assert.ok(engine.includes('globalThis.__forsionShellPatch=4;'))
+  assert.ok(engine.includes('globalThis.__forsionShellPatch=5;'))
   // the renderer warns on every open when it expects another patch number than the engine carries
   const renderer = read('assets/renderer.js')
   for (const name of ['Pen', 'Shell']) {
@@ -50,5 +50,6 @@ test('the shell patch lands exactly once at each hook', () => {
   assert.equal(count(engine, 'children:[globalThis.__forsionBoardProps?.(o)?null:(0,dA.jsxs)("div",{className:"amx-vsa-props"'), 1)
   assert.equal(count(engine, '(0,dA.jsxs)("div",{className:"amx-vsa-undo"'), 1)
   assert.equal(count(engine, '(0,Yt.jsx)(VsA,{appState:A,elementsMap:l.scene.getNonDeletedElementsMap(),renderAction:t.renderAction,app:l,setAppState:o})'), 1)
-  assert.equal(read('assets/.version').endsWith('+shell4'), true)
+  assert.equal(count(engine, 'function scheduleTool(app, options, apply)'), 1)
+  assert.equal(read('assets/.version').endsWith('+shell5'), true)
 })

@@ -149,6 +149,20 @@ const PAPER_PATCHES = [
     'eE=async(A,e,t,o,{exportBackground:i,exportPadding:a=BI,viewBackgroundColor:r,name:n=t.name||c3,fileHandle:g=null,exportingFrame:s=null})=>{r=globalThis.__forsionBoardPaper?.exportBackground?.(r,t,A,i)??r;',
   ],
 ]
+// 工具切换等计时器会让首个触摸用旧工具起手，松手时再把抓手切回选择。
+// 工具栏在本次事件里提交。每张画布各自丢弃这次选择之前排队的切换，避免快捷键覆盖后点的工具。
+function scheduleTool(app, options, apply) {
+  if (options.__forsionToolbar) {
+    app.__forsionToolbarTurn = {}
+    apply()
+    return
+  }
+  const turn = app.__forsionToolbarTurn
+  setTimeout(() => {
+    if (turn === app.__forsionToolbarTurn) apply()
+  })
+}
+
 /** 宿主外壳补丁(外壳 B + D,逻辑在 src/shell/*):
  *  - api 上挂 `__forsionShell`:按名字执行动作、流程图建节点、开始改字、插入元素、读素材库。`key` = App 实例,
  *    和 LayerUI 里拿到的 app 是同一个对象,画布用它在 WeakMap 里登记右栏容器。
@@ -161,8 +175,13 @@ const PAPER_PATCHES = [
  *    VsA 的两组各加一个稳定类名(属性组 amx-vsa-props、撤销组 amx-vsa-undo,phone.css 认它们,不靠子节点顺序 ——
  *    画布还会往这张岛里插笔排挂点);完整面板在抽屉里时属性组不渲染:两边的取色控件读同一个 openPopup,都挂着就一次开出两张弹层。
  *  钩子不答(undefined / null)就是引擎原样。规则同上,改了把 SHELL_PATCH 加一。 */
-const SHELL_PATCH = 4
+const SHELL_PATCH = 5
 const SHELL_PATCHES = [
+  // setActiveTool 的 o 是本次调用的选项。保留引擎的工具检查和选区重置。
+  [
+    'n.type==="image"&&this.onImageToolbarButtonClick(),setTimeout(()=>{this.setState(g=>{let s={snapLines:',
+    `n.type==="image"&&this.onImageToolbarButtonClick(),(${scheduleTool})(this,o,()=>{this.setState(g=>{let s={snapLines:`,
+  ],
   // App 构造 api 的唯一一处。executeAction(动作, 来源, 值):来源不是 "api" 时照样过「交互已禁用」的门(查看模式下不改)
   [
     'onStateChange:this.onStateChange,onEvent:this.onEvent',
